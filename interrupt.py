@@ -16,6 +16,7 @@ import sys
 from uuid import UUID
 
 from goal_delivery import deliver
+import subscriptions
 
 ROOT = Path(os.environ.get("INTERRUPT_STATE_DIR", Path.home() / ".local/state/interrupt-mcp"))
 SCRIPT = Path(__file__).resolve()
@@ -31,10 +32,11 @@ def new_channel():
     return name
 
 
-def channel_path(channel):
-    if not re.fullmatch("[0-9a-f]{48}", channel) or not (ROOT / channel / "events.db").is_file():
+def channel_path(channel, root=None):
+    root = ROOT if root is None else root
+    if not re.fullmatch("[0-9a-f]{48}", channel) or not (root / channel / "events.db").is_file():
         raise ValueError("Unknown channel")
-    return ROOT / channel
+    return root / channel
 
 
 def emit(channel, name, payload):
@@ -112,6 +114,73 @@ def event_prompt(event):
             + json.dumps(event, ensure_ascii=False))
 
 
+def arm(thread_id, channel, after, *, root=None, restoring=False):
+    root = ROOT.resolve() if root is None else Path(root)
+    if after < 0:
+        raise ValueError("Use after >= 0")
+    path = channel_path(channel, root)
+    socket = os.environ.get("INTERRUPT_APP_SERVER_SOCKET")
+    if socket and not restoring:
+        subscriptions.remember((socket, str(root), channel, str(thread_id), after))
+    log_path = path / f"resume-{thread_id}-{after}.log"
+    with log_path.open("ab") as log:
+        proc = subprocess.Popen([sys.executable, str(SCRIPT), "resume-on-event",
+                                 "--thread", str(thread_id), "--channel", channel,
+                                 "--after", str(after), "--registered"],
+                                env=dict(os.environ, INTERRUPT_STATE_DIR=str(root)),
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    return {"pid": proc.pid, "thread_id": str(thread_id), "log": str(log_path)}
+
+
+async def restore():
+    from websockets.asyncio.client import unix_connect
+    from websockets.exceptions import InvalidHandshake
+    socket = os.environ["INTERRUPT_APP_SERVER_SOCKET"]
+    # The startup helper runs alongside App Server, which may still be binding.
+    while True:
+        try:
+            async with unix_connect(socket, open_timeout=5):
+                break
+        except (OSError, TimeoutError, InvalidHandshake):
+            await asyncio.sleep(1)
+    for root, channel, thread, after in subscriptions.pending(socket):
+        try:
+            arm(UUID(thread), channel, after, root=root, restoring=True)
+        except (ValueError, OSError) as error:
+            print(f"Could not restore subscription for {thread}: {error}", file=sys.stderr)
+
+
+def listen(args):
+    path = channel_path(args.channel)
+    if args.after < 0:
+        raise ValueError("Use after >= 0")
+    socket = os.environ.get("INTERRUPT_APP_SERVER_SOCKET")
+    key = (socket, str(ROOT.resolve()), args.channel, str(args.thread), args.after)
+    if socket and not args.registered:
+        subscriptions.remember(key)
+    # A startup scan may overlap registration or a listener outside this service.
+    with (path / f"listen-{args.thread}-{args.after}.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        event = asyncio.run(wait(args.channel, args.after, None))
+        with (path / f"cursor-{args.thread}").open("a+") as cursor:
+            fcntl.flock(cursor, fcntl.LOCK_EX)
+            cursor.seek(0)
+            last = int(cursor.read().strip() or 0)
+            if event["id"] > last:
+                asyncio.run(deliver(args.thread, event_prompt(event)))
+                cursor.seek(0)
+                cursor.truncate()
+                cursor.write(str(event["id"]))
+                cursor.flush()
+                os.fsync(cursor.fileno())
+            if socket:
+                subscriptions.forget(key)
+
+
 def serve():
     from mcp.server.fastmcp import FastMCP
     server = FastMCP("interrupt",
@@ -143,16 +212,7 @@ def serve():
         """Arm a one-shot background listener for the explicitly selected persistent thread.
         Use when the user wants its paused Goal resumed on the next event. The target should
         be idle at delivery. Returns immediately; the reply is written to that thread."""
-        path = channel_path(channel)
-        if after < 0:
-            raise ValueError("Use after >= 0")
-        log_path = path / f"resume-{thread_id}-{after}.log"
-        with log_path.open("ab") as log:
-            proc = subprocess.Popen([sys.executable, str(SCRIPT), "resume-on-event",
-                                     "--thread", str(thread_id), "--channel", channel,
-                                     "--after", str(after)], stdin=subprocess.DEVNULL,
-                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        return {"pid": proc.pid, "thread_id": str(thread_id), "log": str(log_path)}
+        return arm(thread_id, channel, after)
 
     server.run(transport="stdio")
 
@@ -161,6 +221,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("serve")
+    commands.add_parser("restore-subscriptions")
     send = commands.add_parser("emit")
     send.add_argument("name")
     send.add_argument("payload", help="JSON")
@@ -169,22 +230,14 @@ if __name__ == "__main__":
     resume.add_argument("--thread", required=True, type=UUID)
     resume.add_argument("--channel", required=True)
     resume.add_argument("--after", type=int, default=0)
+    resume.add_argument("--registered", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.command == "serve":
         serve()
     elif args.command == "resume-on-event":
-        path = channel_path(args.channel)
-        event = asyncio.run(wait(args.channel, args.after, None))
-        # Serialize repeat subscriptions for the same target and channel.
-        with (path / f"cursor-{args.thread}").open("a+") as cursor:
-            fcntl.flock(cursor, fcntl.LOCK_EX)
-            cursor.seek(0)
-            last = int(cursor.read().strip() or 0)
-            if event["id"] > last:
-                asyncio.run(deliver(args.thread, event_prompt(event)))
-                cursor.seek(0)
-                cursor.truncate()
-                cursor.write(str(event["id"]))
+        listen(args)
+    elif args.command == "restore-subscriptions":
+        asyncio.run(restore())
     else:
         if not args.channel:
             parser.error("Supply --channel or INTERRUPT_CHANNEL")

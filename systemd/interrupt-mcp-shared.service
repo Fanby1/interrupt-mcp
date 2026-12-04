@@ -1,0 +1,13 @@
+[Unit]
+Description=Shared Codex App Server for interrupt-mcp
+
+[Service]
+Type=exec
+ExecStart=%h/.local/lib/interrupt-mcp/start-shared-server
+Environment=INTERRUPT_CODEX_BINARY=%h/.local/lib/interrupt-mcp/codex
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+[Install]
+WantedBy=default.target

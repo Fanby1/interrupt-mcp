@@ -1,0 +1,35 @@
+#!/bin/sh
+# Manage the per-user Codex server on its execution host.
+set -eu
+unit=interrupt-mcp-shared.service
+case "${1:-}" in
+    register)
+        root=$(dirname "$(dirname "$(readlink -f "$0")")")
+        binary=$(command -v "${INTERRUPT_CODEX_BINARY:-codex}")
+        test -x "$binary"
+        lib="$HOME/.local/lib/interrupt-mcp"
+        units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+        mkdir -p "$lib" "$units" "$HOME/.local/bin"
+        ln -sfn "$root/bin/start-shared-server" "$lib/start-shared-server"
+        ln -sfn "$(readlink -f "$binary")" "$lib/codex"
+        ln -sfn "$root/bin/interrupt-server" "$HOME/.local/bin/interrupt-server"
+        # The original transient service occupies the same unit name until stopped.
+        if [ "$(systemctl --user show "$unit" -p Transient --value)" = yes ]; then
+            systemctl --user stop "$unit"
+        fi
+        ln -sfn "$root/systemd/$unit" "$units/$unit"
+        systemctl --user daemon-reload
+        exec systemctl --user enable --now "$unit" ;;
+    start|stop|restart)
+        exec systemctl --user "$1" "$unit" ;;
+    connect)
+        shift
+        exec "$HOME/.local/lib/interrupt-mcp/codex" --remote "unix://${XDG_RUNTIME_DIR:?}/interrupt-mcp/app.sock" resume "$@" ;;
+    status)
+        exec systemctl --user status --no-pager "$unit" ;;
+    logs)
+        exec journalctl --user -u "$unit" -n 60 --no-pager ;;
+    *)
+        echo 'Usage: interrupt-server {register|start|stop|restart|status|logs|connect [THREAD_ID]}' >&2
+        exit 2 ;;
+esac

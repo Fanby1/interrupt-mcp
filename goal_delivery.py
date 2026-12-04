@@ -1,11 +1,18 @@
 """Deliver one event to an idle persisted Codex thread through App Server."""
 import asyncio
 import json
+import os
+from pathlib import Path
+import sys
 
 
 async def deliver(thread_id, prompt, binary="codex"):
+    command = [binary, "app-server"]
+    socket_path = os.environ.get("INTERRUPT_APP_SERVER_SOCKET")
+    if socket_path:
+        command = [sys.executable, str(Path(__file__).with_name("shared_client.py"))]
     proc = await asyncio.create_subprocess_exec(
-        binary, "app-server", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         limit=16 * 1024 * 1024)
     seq = 0
     completed = {}

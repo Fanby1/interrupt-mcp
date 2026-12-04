@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run on the machine that owns the workspace and executes the goal.
+set -eu
+umask 077
+socket="${INTERRUPT_APP_SERVER_SOCKET:-${XDG_RUNTIME_DIR:?}/interrupt-mcp/app.sock}"
+export INTERRUPT_APP_SERVER_SOCKET="$socket"
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+mkdir -p -- "$(dirname -- "$socket")"
+"$root/.venv/bin/python" "$root/interrupt.py" restore-subscriptions &
+exec "${INTERRUPT_CODEX_BINARY:-codex}" \
+    -c features.code_mode_host=true -c features.windows_sandbox_service=true \
+    -c "mcp_servers.interrupt.env.INTERRUPT_APP_SERVER_SOCKET=\"$socket\"" \
+    app-server --listen "unix://$socket"

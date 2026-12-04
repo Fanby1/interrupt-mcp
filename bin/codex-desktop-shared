@@ -1,0 +1,16 @@
+#!/bin/sh
+# The Linux desktop also uses the CLI for policy checks and helper processes.
+set -eu
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+server=no
+desktop_tools=no
+for arg in "$@"; do
+    case "$arg" in
+        app-server) server=yes ;;
+        plugins.codex-app-tools@openai-bundled.mcp_servers.codex_app.enabled=true) desktop_tools=yes ;;
+    esac
+done
+if [ "$server" = yes ] && [ "$desktop_tools" = yes ]; then
+    exec "$root/.venv/bin/python" "$root/shared_client.py"
+fi
+exec /usr/lib/chatgpt/resources/codex "$@"
