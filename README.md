@@ -52,7 +52,9 @@ systemd-run --user --collect --working-directory="$PWD" --setenv="PATH=$PATH" \
   --thread "$THREAD_ID" --channel "$CHANNEL" --after 0
 ```
 
-也可以直接在终端执行上面的 Python 命令。监听器等到下一条事件后通过 Codex App Server 加载指定线程，将事件和引导提交给该线程；对于暂停的 Goal，调用 `thread/goal/set` 恢复为 `active`，等待事件回合结束后退出。它需要同一用户的 Codex 配置和可用的模型访问权限；使用自定义 `CODEX_HOME` 或 `INTERRUPT_STATE_DIR` 时也要传入相同的环境值。请为一个空闲线程启动一个监听器，同时在原对话内等待时直接使用 MCP 等待工具即可。重试监听器时可用 `--after` 控制重放。
+也可以直接在终端执行上面的 Python 命令。监听器等到下一条事件后通过 Codex App Server 加载指定线程，将事件和引导提交给该线程；对于暂停的 Goal，调用 `thread/goal/set` 恢复为 `active`，等待事件回合结束后退出。它需要同一用户的 Codex 配置和可用的模型访问权限；使用自定义 `CODEX_HOME` 或 `INTERRUPT_STATE_DIR` 时也要传入相同的环境值。监听器使用不包含历史回合的 `thread/read` 检查线程是否空闲；若当前回合仍在执行，则每两秒检查一次，空闲后再投递，同时在 resume 后再次检查。该检查不提供与其他客户端提交回合的原子互斥。同时在原对话内等待时直接使用 MCP 等待工具即可。重试监听器时可用 `--after` 控制重放。
+
+`thread/resume` 会返回历史回合，长研究线程可能超过 16 MiB。共享桥接的 WebSocket 接收、stdin 行读取和恢复器 stdout 行读取统一采用 128 MiB 上限，可通过正整数环境变量 `INTERRUPT_MAX_MESSAGE_BYTES` 配置。该上限限制单条消息，不是进程总内存限制；已有桥接进程需要重新连接才会采用新值，新启动的监听器直接生效。离线回归测试 `.venv/bin/python -m unittest -v test_large_delivery` 覆盖超过原上限的双向消息、完整模拟恢复以及等待活跃线程结束，不调用模型或更改真实 Goal。
 
 订阅即表示请求在事件到达时恢复该线程已暂停的 Goal。普通线程也能接收事件。后台回复写入原线程，已打开的侧栏能否实时刷新尚未验证。
 

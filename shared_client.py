@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from websockets.asyncio.client import unix_connect
+from transport_limits import message_limit
 
 
 def socket_path():
@@ -16,10 +17,11 @@ def socket_path():
 
 async def bridge(path):
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=16 * 1024 * 1024)
+    limit = message_limit()
+    reader = asyncio.StreamReader(limit=limit)
     transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
     try:
-        async with unix_connect(path, max_size=16 * 1024 * 1024, ping_interval=None) as socket:
+        async with unix_connect(path, max_size=limit, ping_interval=None) as socket:
             async def upstream():
                 while line := await reader.readline():
                     await socket.send(line.decode().rstrip("\r\n"))

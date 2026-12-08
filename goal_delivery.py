@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from transport_limits import message_limit
 
 
 async def deliver(thread_id, prompt, binary="codex"):
@@ -13,7 +14,7 @@ async def deliver(thread_id, prompt, binary="codex"):
         command = [sys.executable, str(Path(__file__).with_name("shared_client.py"))]
     proc = await asyncio.create_subprocess_exec(
         *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        limit=16 * 1024 * 1024)
+        limit=message_limit())
     seq = 0
     completed = {}
     replies = {}
@@ -51,12 +52,28 @@ async def deliver(thread_id, prompt, binary="codex"):
                         raise RuntimeError(method, message["error"])
                     return message["result"]
 
+    async def wait_until_idle(target, *, allow_unloaded=False):
+        waiting = False
+        while True:
+            thread = (await call("thread/read", dict(target, includeTurns=False)))["thread"]
+            status = thread["status"]["type"]
+            if status == "idle" or (allow_unloaded and status == "notLoaded"):
+                return
+            if status != "active":
+                raise RuntimeError("Cannot deliver event in thread state", status)
+            if not waiting:
+                print("Waiting for active thread to become idle before event delivery", flush=True)
+                waiting = True
+            await asyncio.sleep(2)
+
     try:
         await call("initialize", {"clientInfo": {"name": "interrupt_listener", "version": "1"},
                                   "capabilities": {"experimentalApi": True}})
         await send({"method": "initialized"})
         target = {"threadId": str(thread_id)}
+        await wait_until_idle(target, allow_unloaded=True)
         await call("thread/resume", target)
+        await wait_until_idle(target)
         goal = (await call("thread/goal/get", target))["goal"]
         # Supply the event first so a newly activated goal already has its input.
         result = await call("turn/start", dict(target, input=[{"type": "text", "text": prompt}]))
