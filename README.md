@@ -43,7 +43,7 @@ codex mcp get interrupt
 
 共享服务通过 `start_process(job)` 启动的新任务各自有一个独立的 systemd 用户 scope。手写任务可从项目目录用 `.venv/bin/python interrupt.py run-worker -- <命令及参数>` 启动。两个入口都会返回通道、日志路径、PID 和 scope 名称。由 App Server 内的普通 shell 直接启动的任务仍属于当时所在的单元。
 
-## 在原对话已经空闲时恢复 Codex
+## 从后台向 Codex 线程投递事件
 
 在已加载新版 MCP 的对话里，调用 `resume_on_event(thread_id, channel, after=0)` 可启动一次性后台监听器。返回值中的 `log` 记录恢复结果、模型回复或错误。也可在原工作目录中启动命令行监听器。把 `THREAD_ID` 设为要继续的持久化 Codex 线程 UUID，`CHANNEL` 设为此次工作的通道。默认从 ID 0 之后开始读取；如已处理过部分事件，传入最后处理的 ID。例如在带有 systemd 用户会话的 Linux 上：
 
@@ -54,11 +54,18 @@ systemd-run --user --collect --working-directory="$PWD" --setenv="PATH=$PATH" \
   --thread "$THREAD_ID" --channel "$CHANNEL" --after 0
 ```
 
-也可以直接在终端执行上面的 Python 命令。监听器等到下一条事件后通过 Codex App Server 加载指定线程，将事件和引导提交给该线程；对于暂停的 Goal，调用 `thread/goal/set` 恢复为 `active`，等待事件回合结束后退出。它需要同一用户的 Codex 配置和可用的模型访问权限；使用自定义 `CODEX_HOME` 或 `INTERRUPT_STATE_DIR` 时也要传入相同的环境值。监听器使用不包含历史回合的 `thread/read` 检查线程是否空闲；若当前回合仍在执行，则每两秒检查一次，空闲后再投递，同时在 resume 后再次检查。该检查不提供与其他客户端提交回合的原子互斥。同时在原对话内等待时直接使用 MCP 等待工具即可。重试监听器时可用 `--after` 控制重放。
+监听器收到下一条事件后，按线程状态投递：
+
+- **活跃线程**。如果监听器与原客户端连接同一个共享 App Server，它会尝试将事件通过 `turn/steer` 追加到当前回合。请求绑定当前回合的 ID，避免竞争时把事件交给另一回合。服务器接受后监听器即结束，处理结果留在原对话里。若服务器不支持该接口、找不到活跃回合或拒绝追加，监听器每两秒检查一次，等线程空闲后再投递。
+- **空闲线程**。监听器加载线程并启动新回合。传统 Goal 若已暂停，会恢复为 `active`。监听器等待新回合结束，并将最终回复写入日志。
+
+在 Codex CLI 0.177.3 上实测，GPT-6.3 Astra 进入原生 `Resting` 后，事件可以提前结束等待，并在同一回合中处理。若该回合已有 `wait_for_event` 在等同一事件，直接使用工具返回的结果即可，避免重复登记后台投递。
+
+监听器需要同一用户的 Codex 配置和可用的模型访问权限。使用自定义 `CODEX_HOME` 或 `INTERRUPT_STATE_DIR` 时需传入相同值。独立 App Server 沿用等待线程空闲的流程。可用 `--after` 控制重放。
 
 `thread/resume` 会返回历史回合，长研究线程可能超过 16 MiB。共享桥接的 WebSocket 接收、stdin 行读取和恢复器 stdout 行读取统一采用 128 MiB 上限，可通过正整数环境变量 `INTERRUPT_MAX_MESSAGE_BYTES` 配置。该上限限制单条消息，不是进程总内存限制；已有桥接进程需要重新连接才会采用新值，新启动的监听器直接生效。离线回归测试 `.venv/bin/python -m unittest -v test_large_delivery` 覆盖超过原上限的双向消息、完整模拟恢复以及等待活跃线程结束，不调用模型或更改真实 Goal。
 
-订阅即表示请求在事件到达时恢复该线程已暂停的 Goal。普通线程也能接收事件。后台回复写入原线程，已打开的侧栏能否实时刷新尚未验证。
+订阅即授权向指定线程投递下一条事件，并在空闲线程上恢复已暂停的传统 Goal。
 
 ## 让客户端断开后仍能恢复 Goal
 
@@ -80,7 +87,7 @@ interrupt-server connect  # 选择已有对话，也可追加线程 UUID
 
 通过共享后端调用 `resume_on_event` 时，插件把目标线程、通道、事件游标、数据目录和后端 socket 写入 `~/.local/state/interrupt-mcp/subscriptions.sqlite3`，并将监听器启动到独立 scope。监听器在后端不可用时通过原 socket 重试，发送端在停机期间写入的事件会从原游标补读。使用命令行监听时，设置与共享服务一致的 `INTERRUPT_APP_SERVER_SOCKET` 可启用同样的行为。
 
-提交事件前会写入投递记录，App Server 确认后再保存回合 ID。提交后断线时，监听器按回合 ID 或原始事件输入核对已有回合。若历史不足以确认是否已提交，保留订阅和日志供核查，避免自动重复投递。确认回合完成并保存游标后，才删除订阅和投递记录。
+提交事件前会写入投递记录，App Server 确认后再保存回合 ID。提交后断线时，监听器按回合 ID 或原始事件输入核对已有回合。若历史不足以确认是否已提交，保留订阅和日志供核查，避免自动重复投递。活跃回合接受事件后，或新开的事件回合完成后，监听器保存游标并删除订阅和投递记录。
 
 - **直接使用终端**：在执行主机的项目目录运行 `codex --remote "unix://$XDG_RUNTIME_DIR/interrupt-mcp/app.sock"`。另一台电脑可 SSH 登录同一主机并连接同一个 socket。
 - **VS Code 实验接入**：在测试用的 VS Code 用户配置中，把 `chatgpt.cliExecutable` 指向执行主机上本仓库的 `bin/codex-shared` 绝对路径。扩展需能执行该文件，并能访问同一用户的运行目录。该配置是扩展标注的 development-only 应用级选项。适配器支持已测试版本的 stdio 启动参数；已通过隔离的真实 VS Code 窗口验证扩展调用适配器并完成初始化。线程恢复、回执和断线重连使用协议客户端验证；侧栏显示、桌面端共用 socket 和跨机 Remote SSH 仍需分别验证。还原时移除该配置，然后重新加载测试窗口。

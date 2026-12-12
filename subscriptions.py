@@ -46,6 +46,7 @@ def all_pending(socket=None):
 
 class Receipt:
     where = "WHERE (socket,root,channel,thread,event_id)=(?,?,?,?,?)"
+    STEER = 2  # This delivery ends at App Server acceptance, without Goal activation.
 
     def __init__(self, key):
         self.key = key
@@ -59,9 +60,10 @@ class Receipt:
             return db.execute("SELECT turn_id,goal_objective,goal_handled FROM delivery_receipts " + self.where,
                               self.key).fetchone()
 
-    def begin(self, objective):
+    def begin(self, objective, *, steer=False):
         with registry() as db:
-            db.execute("INSERT INTO delivery_receipts VALUES (?,?,?,?,?,NULL,?,0)", (*self.key, objective))
+            db.execute("INSERT INTO delivery_receipts VALUES (?,?,?,?,?,NULL,?,?)",
+                       (*self.key, objective, self.STEER if steer else 0))
 
     def accept(self, turn_id):
         with registry() as db:

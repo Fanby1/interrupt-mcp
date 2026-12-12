@@ -247,9 +247,9 @@ def serve():
 
     @server.tool()
     def resume_on_event(thread_id: UUID, channel: str, after: int = 0) -> dict:
-        """Arm a one-shot background listener for the explicitly selected persistent thread.
-        Use when the user wants its paused Goal resumed on the next event. The target should
-        be idle at delivery. Returns immediately; the reply is written to that thread."""
+        """Deliver the next event to the selected thread in the background. On a shared
+        App Server, this can steer its active turn, including a Persistent-mode turn.
+        An idle thread gets a new turn and resumes any paused Goal. Returns immediately."""
         return arm(thread_id, channel, after)
 
     server.run(transport="stdio")

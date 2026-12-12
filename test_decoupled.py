@@ -18,6 +18,56 @@ from subscriptions import Receipt
 
 
 class DecoupledTests(unittest.IsolatedAsyncioTestCase):
+    async def test_active_turn_acceptance_and_recovery(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for disconnect in (False, True):
+            with self.subTest(disconnect=disconnect):
+                socket_path = str(directory / f"steer-{disconnect}")
+                receipt = Receipt((socket_path, str(directory), "channel", "thread", 1))
+                prompt = receipt.marker + "\nworker payload"
+                steers = []
+
+                async def backend(socket):
+                    async for raw in socket:
+                        message = json.loads(raw)
+                        if "id" not in message:
+                            continue
+                        method = message["method"]
+                        params = message.get("params", {})
+                        turn = {"id": "running-turn", "status": "inProgress"}
+                        if method == "initialize":
+                            result = {}
+                        elif method == "thread/read":
+                            thread = {"status": {"type": "active"}}
+                            if params["includeTurns"]:
+                                turn["items"] = [{"type": "userMessage", "content": steers[0]["input"]}]
+                                thread["turns"] = [turn]
+                            result = {"thread": thread}
+                        elif method == "thread/turns/list":
+                            result = {"data": [turn]}
+                        elif method == "turn/steer":
+                            steers.append(params)
+                            if disconnect:
+                                await socket.close()
+                                return
+                            result = {"turnId": turn["id"]}
+                        else:
+                            self.fail(method)
+                        await socket.send(json.dumps({"id": message["id"], "result": result}))
+
+                async with unix_serve(backend, socket_path), asyncio.timeout(10):
+                    with patch("subscriptions.Path.home", return_value=directory):
+                        if disconnect:
+                            with self.assertRaises(AppServerDisconnected):
+                                await deliver("thread", prompt, socket_path=socket_path, receipt=receipt)
+                        await deliver("thread", prompt, socket_path=socket_path, receipt=receipt)
+                        await deliver("thread", prompt, socket_path=socket_path, receipt=receipt)
+                        self.assertEqual(receipt.load(), ("running-turn", None, Receipt.STEER))
+                self.assertEqual(steers, [{
+                    "threadId": "thread", "expectedTurnId": "running-turn",
+                    "input": [{"type": "text", "text": prompt}],
+                }])
+
     async def test_idle_client_does_not_hold_admission_but_inflight_request_does(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         backend, public, gate = (directory / name for name in ("backend", "public", "gate"))

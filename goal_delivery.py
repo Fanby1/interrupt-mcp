@@ -1,4 +1,4 @@
-"""Deliver one event to an idle persisted Codex thread through App Server."""
+"""Deliver one event to a Codex thread through App Server."""
 import asyncio
 import json
 import os
@@ -73,16 +73,41 @@ async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receip
         except (ConnectionError, TimeoutError) as error:
             raise AppServerDisconnected(f"{method} failed on Codex App Server ({endpoint})") from error
 
-    async def wait_until_idle(target, *, allow_unloaded=False):
+    async def steer_active_turn(target, event_input):
+        try:
+            turns = (await call("thread/turns/list", dict(target, limit=1)))["data"]
+        except RequestRejected:
+            # Older servers can still use the idle delivery path.
+            return False
+        if not turns or turns[0]["status"] != "inProgress":
+            return False
+        if receipt:
+            receipt.begin(None, steer=True)
+        try:
+            result = await call("turn/steer", dict(target, expectedTurnId=turns[0]["id"], input=event_input))
+        except (RequestRejected, UpgradeInProgress) as error:
+            if receipt:
+                receipt.clear()
+            if isinstance(error, UpgradeInProgress):
+                raise
+            return False
+        if receipt:
+            receipt.accept(result["turnId"])
+        print(f"Event accepted by active turn {result['turnId']}", flush=True)
+        return True
+
+    async def wait_until_idle(target, *, allow_unloaded=False, event_input=None):
         waiting = False
         while True:
             thread = (await call("thread/read", dict(target, includeTurns=False)))["thread"]
             status = thread["status"]["type"]
             if status == "idle" or (allow_unloaded and status == "notLoaded"):
-                return
+                return False
             if status != "active":
                 raise RuntimeError("Cannot deliver event in thread state", status)
             if not waiting:
+                if event_input is not None and await steer_active_turn(target, event_input):
+                    return True
                 print("Waiting for active thread to become idle before event delivery", flush=True)
                 waiting = True
             await asyncio.sleep(2)
@@ -100,6 +125,10 @@ async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receip
 
     async def reconcile(target, saved):
         turn_id, objective, goal_handled = saved
+        steered = goal_handled == receipt.STEER
+        if steered and turn_id:
+            print(f"Event accepted by active turn {turn_id}", flush=True)
+            return
         while True:
             thread = (await call("thread/read", dict(target, includeTurns=True)))["thread"]
             for turn in reversed(thread["turns"]):
@@ -119,6 +148,9 @@ async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receip
                 break
             else:
                 raise RuntimeError("Unconfirmed event submission; it will not be sent again automatically")
+            if steered:
+                print(f"Event found in active-turn history {turn_id}", flush=True)
+                return
             if not goal_handled and turn["status"] in ("inProgress", "completed"):
                 await activate_goal(target, objective)
                 goal_handled = True
@@ -140,16 +172,20 @@ async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receip
         if saved:
             await reconcile(target, saved)
             return
-        await wait_until_idle(target, allow_unloaded=True)
+        event_input = [{"type": "text", "text": prompt}]
+        shared_input = event_input if socket_path else None
+        if await wait_until_idle(target, allow_unloaded=True, event_input=shared_input):
+            return
         await call("thread/resume", target)
-        await wait_until_idle(target)
+        if await wait_until_idle(target, event_input=shared_input):
+            return
         goal = (await call("thread/goal/get", target))["goal"]
         objective = goal["objective"] if goal and goal["status"] == "paused" else None
         if receipt:
             receipt.begin(objective)
         # Supply the event first so a newly activated goal already has its input.
         try:
-            result = await call("turn/start", dict(target, input=[{"type": "text", "text": prompt}]))
+            result = await call("turn/start", dict(target, input=event_input))
         except (RequestRejected, UpgradeInProgress):
             if receipt:
                 receipt.clear()

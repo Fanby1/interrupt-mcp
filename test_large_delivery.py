@@ -76,6 +76,13 @@ class LargeDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(params["includeTurns"])
                     read_count += 1
                     result = {"thread": {"status": {"type": "active" if read_count == 1 else "idle"}}}
+                elif method == "thread/turns/list":
+                    result = {"data": [{"id": "old-turn", "status": "inProgress"}]}
+                elif method == "turn/steer":
+                    self.assertEqual(params["expectedTurnId"], "old-turn")
+                    await socket.send(json.dumps({"id": message["id"], "error": {
+                        "code": -32602, "message": "No active turn"}}))
+                    continue
                 elif method == "thread/resume":
                     self.assertGreaterEqual(read_count, 2)
                     result = {"thread": {"turns": [{"history": LARGE_TEXT}]}}
@@ -109,6 +116,7 @@ class LargeDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(
                         deliver("test-thread", "existing completion event", socket_path=path), 30)
                 self.assertEqual(status, "active")
+                self.assertEqual(methods.count("turn/steer"), 1)
                 self.assertEqual(methods.count("turn/start"), 1)
                 self.assertIn("Waiting for active thread", output.getvalue())
                 self.assertIn("Goal resumed", output.getvalue())
