@@ -13,6 +13,10 @@ def registry():
         db.execute("""CREATE TABLE IF NOT EXISTS pending (
             socket TEXT, root TEXT, channel TEXT, thread TEXT, after_id INTEGER,
             PRIMARY KEY(socket, root, channel, thread, after_id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS delivery_receipts (
+            socket TEXT, root TEXT, channel TEXT, thread TEXT, event_id INTEGER,
+            turn_id TEXT, goal_objective TEXT, goal_handled INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(socket, root, channel, thread, event_id))""")
         yield db
 
 
@@ -21,11 +25,52 @@ def remember(key):
         db.execute("INSERT OR IGNORE INTO pending VALUES (?, ?, ?, ?, ?)", key)
 
 
-def forget(key):
+def forget(key, event_id=None):
     with registry() as db:
         db.execute("DELETE FROM pending WHERE (socket,root,channel,thread,after_id)=(?,?,?,?,?)", key)
+        if event_id is not None:
+            db.execute("DELETE FROM delivery_receipts " + Receipt.where, (*key[:-1], event_id))
 
 
 def pending(socket):
+    return [row[1:] for row in all_pending(socket)]
+
+
+def all_pending(socket=None):
     with registry() as db:
-        return db.execute("SELECT root,channel,thread,after_id FROM pending WHERE socket=?", (socket,)).fetchall()
+        query = "SELECT socket,root,channel,thread,after_id FROM pending"
+        if socket is not None:
+            return db.execute(query + " WHERE socket=?", (socket,)).fetchall()
+        return db.execute(query).fetchall()
+
+
+class Receipt:
+    where = "WHERE (socket,root,channel,thread,event_id)=(?,?,?,?,?)"
+
+    def __init__(self, key):
+        self.key = key
+
+    @property
+    def marker(self):
+        return f"事件标识 {self.key[2]}/{self.key[4]}"
+
+    def load(self):
+        with registry() as db:
+            return db.execute("SELECT turn_id,goal_objective,goal_handled FROM delivery_receipts " + self.where,
+                              self.key).fetchone()
+
+    def begin(self, objective):
+        with registry() as db:
+            db.execute("INSERT INTO delivery_receipts VALUES (?,?,?,?,?,NULL,?,0)", (*self.key, objective))
+
+    def accept(self, turn_id):
+        with registry() as db:
+            db.execute("UPDATE delivery_receipts SET turn_id=? " + self.where, (turn_id, *self.key))
+
+    def goal_handled(self):
+        with registry() as db:
+            db.execute("UPDATE delivery_receipts SET goal_handled=1 " + self.where, self.key)
+
+    def clear(self):
+        with registry() as db:
+            db.execute("DELETE FROM delivery_receipts " + self.where, self.key)

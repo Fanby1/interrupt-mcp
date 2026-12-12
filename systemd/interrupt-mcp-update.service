@@ -1,0 +1,8 @@
+[Unit]
+Description=Verify updated Codex builds for the shared App Server
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/interrupt-server check-updates --restart-idle
+UMask=0077
+TimeoutStartSec=5min

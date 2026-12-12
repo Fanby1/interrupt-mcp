@@ -8,7 +8,8 @@ for arg in "$@"; do
         case "${*##*app-server}" in
             ""|" --analytics-default-enabled") exec "$root/.venv/bin/python" "$root/shared_client.py" ;;
         esac
-        break
+        printf 'Unsupported VS Code App Server launch; update the shared adapter before opening this window.\n' >&2
+        exit 2
     fi
 done
 exec "${INTERRUPT_CODEX_BINARY:-codex}" "$@"

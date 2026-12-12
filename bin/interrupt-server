@@ -2,16 +2,23 @@
 # Manage the per-user Codex server on its execution host.
 set -eu
 unit=interrupt-mcp-shared.service
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+lib="$HOME/.local/lib/interrupt-mcp"
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 case "${1:-}" in
     register)
-        root=$(dirname "$(dirname "$(readlink -f "$0")")")
-        binary=$(command -v "${INTERRUPT_CODEX_BINARY:-codex}")
-        test -x "$binary"
-        lib="$HOME/.local/lib/interrupt-mcp"
-        units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+        if [ "$#" -gt 2 ]; then
+            printf 'Usage: interrupt-server register [codex-binary]\n' >&2
+            exit 2
+        fi
+        requested=${2:-${INTERRUPT_CODEX_BINARY:-codex}}
+        if ! binary=$(command -v "$requested") || [ ! -f "$binary" ] || [ ! -x "$binary" ]; then
+            printf 'Codex executable unavailable: %s\n' "$requested" >&2
+            exit 1
+        fi
         mkdir -p "$lib" "$units" "$HOME/.local/bin"
+        "$root/.venv/bin/python" "$root/update_shared.py" register "$binary"
         ln -sfn "$root/bin/start-shared-server" "$lib/start-shared-server"
-        ln -sfn "$(readlink -f "$binary")" "$lib/codex"
         ln -sfn "$root/bin/interrupt-server" "$HOME/.local/bin/interrupt-server"
         # The original transient service occupies the same unit name until stopped.
         if [ "$(systemctl --user show "$unit" -p Transient --value)" = yes ]; then
@@ -19,7 +26,35 @@ case "${1:-}" in
         fi
         ln -sfn "$root/systemd/$unit" "$units/$unit"
         systemctl --user daemon-reload
-        exec systemctl --user enable --now "$unit" ;;
+        systemctl --user enable --now "$unit"
+        exec "$0" enable-deliveries ;;
+    enable-deliveries)
+        mkdir -p "$units"
+        ln -sfn "$root/systemd/interrupt-mcp-delivery.service" "$units/interrupt-mcp-delivery.service"
+        systemctl --user daemon-reload
+        if [ "${2:-}" = --next-start ]; then
+            exec systemctl --user enable interrupt-mcp-delivery.service
+        fi
+        exec systemctl --user enable --now interrupt-mcp-delivery.service ;;
+    restore-deliveries)
+        exec "$root/.venv/bin/python" "$root/interrupt.py" supervise-deliveries ;;
+    enable-updates)
+        test -x "$lib/codex"
+        mkdir -p "$units"
+        for update_unit in interrupt-mcp-update.service interrupt-mcp-update.timer; do
+            ln -sfn "$root/systemd/$update_unit" "$units/$update_unit"
+        done
+        systemctl --user daemon-reload
+        exec systemctl --user enable --now interrupt-mcp-update.timer ;;
+    disable-updates)
+        exec systemctl --user disable --now interrupt-mcp-update.timer ;;
+    check-updates|verify)
+        action=verify
+        if [ "$1" = check-updates ]; then action=check; fi
+        shift
+        exec "$root/.venv/bin/python" "$root/update_shared.py" "$action" "$@" ;;
+    activate-update)
+        exec "$root/.venv/bin/python" "$root/update_shared.py" activate ;;
     start|stop|restart)
         exec systemctl --user "$1" "$unit" ;;
     connect)
@@ -30,6 +65,6 @@ case "${1:-}" in
     logs)
         exec journalctl --user -u "$unit" -n 60 --no-pager ;;
     *)
-        echo 'Usage: interrupt-server {register|start|stop|restart|status|logs|connect [THREAD_ID]}' >&2
+        echo 'Usage: interrupt-server {register [codex-binary]|start|stop|restart|status|logs|connect [THREAD_ID]|enable-deliveries|enable-updates|disable-updates|check-updates|verify [codex-binary]}' >&2
         exit 2 ;;
 esac

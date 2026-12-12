@@ -41,6 +41,8 @@ codex mcp get interrupt
 
 `demo_worker.py` 是一个可运行的发送端示例。通道和事件存放在 `~/.local/state/interrupt-mcp/<channel>/` 下，工作进程的标准输出和错误输出写入同目录的 `worker.log`。每个通道使用 SQLite 分配递增 ID，Linux inotify 通知等待读取的进程。先发后等、断开后重读都能取回已有事件。事件会保留到用户清理通道目录。
 
+共享服务通过 `start_process(job)` 启动的新任务各自有一个独立的 systemd 用户 scope。手写任务可从项目目录用 `.venv/bin/python interrupt.py run-worker -- <命令及参数>` 启动。两个入口都会返回通道、日志路径、PID 和 scope 名称。由 App Server 内的普通 shell 直接启动的任务仍属于当时所在的单元。
+
 ## 在原对话已经空闲时恢复 Codex
 
 在已加载新版 MCP 的对话里，调用 `resume_on_event(thread_id, channel, after=0)` 可启动一次性后台监听器。返回值中的 `log` 记录恢复结果、模型回复或错误。也可在原工作目录中启动命令行监听器。把 `THREAD_ID` 设为要继续的持久化 Codex 线程 UUID，`CHANNEL` 设为此次工作的通道。默认从 ID 0 之后开始读取；如已处理过部分事件，传入最后处理的 ID。例如在带有 systemd 用户会话的 Linux 上：
@@ -62,7 +64,7 @@ systemd-run --user --collect --working-directory="$PWD" --setenv="PATH=$PATH" \
 
 默认监听器会启动独立的 App Server。如果原 IDE 仍持有线程写入权，即使 Goal 已暂停，独立服务的 `thread/resume` 也可能报告 `already has an active writer`。要支持这种场景，让客户端和监听器从一开始就使用执行主机上的同一个常驻 App Server。已有线程切换后，原服务仍须释放线程，重启监听器本身无法完成迁移。
 
-在有用户级 systemd 的 Linux 执行主机上，先完成上面的 MCP 安装，再从仓库根目录注册共享服务。注册会启动服务并为该用户启用自启动；重复注册可更新仓库和 Codex 可执行文件路径。升级扩展移除旧版二进制时，用新版 `codex` 重新注册并重启服务。
+在有用户级 systemd 的 Linux 执行主机上，先完成上面的 MCP 安装，再从仓库根目录注册共享服务。注册会把同一安装包里的 Codex CLI、Code Mode host 和随附资源复制到 `~/.local/lib/interrupt-mcp/release-*`，验证后暂存，首次启动时将 `~/.local/lib/interrupt-mcp/codex` 指向该版本。VS Code 扩展删除旧目录后，共享服务仍可用这个副本重启。可用 `./bin/interrupt-server register /path/to/codex` 选择安装包内的二进制；省略路径时使用 `INTERRUPT_CODEX_BINARY` 或 PATH 上的 `codex`。重复注册会暂存另一个完整版本，正在运行的共享服务在下次启动时使用新版。
 
 ```sh
 ./bin/interrupt-server register
@@ -74,15 +76,28 @@ interrupt-server logs
 interrupt-server connect  # 选择已有对话，也可追加线程 UUID
 ```
 
-管理命令安装在 `~/.local/bin`。服务名为 `interrupt-mcp-shared.service`，只监听用户运行目录中的 Unix socket。用户开启 linger 时，systemd 可在开机时启动用户服务，SSH 断开后继续运行。可用 `loginctl show-user "$USER" -p Linger` 核对。首次从旧版临时单元注册会替换该服务；停止或重启会断开共享客户端并结束该服务中的运行中任务和监听器。共享服务会在下次启动时自动恢复待处理的事件订阅。
+管理命令安装在 `~/.local/bin`。共享 App Server 通过用户运行目录中的 Unix socket 接收请求，`interrupt-mcp-delivery.service` 独立监督待投递订阅。用户开启 linger 时，systemd 可在开机时启动用户服务，SSH 断开后继续运行。可用 `loginctl show-user "$USER" -p Linger` 核对。共享 App Server 重启时，客户端会短暂断开，独立 scope 中的 worker 和监听器可以继续运行。旧版已经启动的任务仍留在原单元，首次启用新架构前应等它们结束。
 
-通过共享后端调用 `resume_on_event` 时，插件先把目标线程、通道、事件游标、数据目录和后端 socket 写入 `~/.local/state/interrupt-mcp/subscriptions.sqlite3`。服务重新启动后会等到 socket 可连接，再在原通道上恢复一次性监听。若发送端在服务停机期间已经写入事件，监听器会从原游标补读。成功投递并保存游标后删除订阅。使用命令行监听时，设置与服务一致的 `INTERRUPT_APP_SERVER_SOCKET` 可启用同样的恢复行为。
+通过共享后端调用 `resume_on_event` 时，插件把目标线程、通道、事件游标、数据目录和后端 socket 写入 `~/.local/state/interrupt-mcp/subscriptions.sqlite3`，并将监听器启动到独立 scope。监听器在后端不可用时通过原 socket 重试，发送端在停机期间写入的事件会从原游标补读。使用命令行监听时，设置与共享服务一致的 `INTERRUPT_APP_SERVER_SOCKET` 可启用同样的行为。
 
-恢复依赖原事件目录和订阅数据库仍在磁盘上。服务不会重跑已停止的训练、监控或事件发送进程。如果服务在模型收到事件后、游标落盘前崩溃，该事件可能再次投递；涉及外部操作的任务应使用通道与事件 ID 去重。旧版已经启动的监听器需按原通道和游标重新订阅一次才能纳入恢复。
+提交事件前会写入投递记录，App Server 确认后再保存回合 ID。提交后断线时，监听器按回合 ID 或原始事件输入核对已有回合。若历史不足以确认是否已提交，保留订阅和日志供核查，避免自动重复投递。确认回合完成并保存游标后，才删除订阅和投递记录。
 
 - **直接使用终端**：在执行主机的项目目录运行 `codex --remote "unix://$XDG_RUNTIME_DIR/interrupt-mcp/app.sock"`。另一台电脑可 SSH 登录同一主机并连接同一个 socket。
 - **VS Code 实验接入**：在测试用的 VS Code 用户配置中，把 `chatgpt.cliExecutable` 指向执行主机上本仓库的 `bin/codex-shared` 绝对路径。扩展需能执行该文件，并能访问同一用户的运行目录。该配置是扩展标注的 development-only 应用级选项。适配器支持已测试版本的 stdio 启动参数；已通过隔离的真实 VS Code 窗口验证扩展调用适配器并完成初始化。线程恢复、回执和断线重连使用协议客户端验证；侧栏显示、桌面端共用 socket 和跨机 Remote SSH 仍需分别验证。还原时移除该配置，然后重新加载测试窗口。
-- **Linux ChatGPT 桌面端**：当前测试版本支持通过本地启动环境变量 `CODEX_CLI_PATH` 指定 CLI。把它设为本仓库 `bin/codex-desktop-shared` 的绝对路径，完整退出后重开。适配器识别该版本的桌面 App Server 启动参数，通过 Unix socket 接入常驻服务，普通 CLI 调用仍交给桌面自带二进制。要持久生效，在用户级 `~/.local/share/applications/chatgpt.desktop` 中保留系统启动项并将 Exec 改为 `/usr/bin/env "CODEX_CLI_PATH=/绝对路径/bin/codex-desktop-shared" /usr/bin/chatgpt %U`。桌面专属工具依赖共享后端的配置；此处验证覆盖线程接入与读取。升级桌面端后应复查线程实际写入者。删除该用户启动项并重新打开应用可恢复系统默认配置。
+- **Linux ChatGPT 桌面端**：把本地启动环境变量 `CODEX_CLI_PATH` 设为本仓库 `bin/codex-desktop-shared` 的绝对路径，完整退出后重开。适配器通过 Unix socket 接入共享后端，启动配置探测和普通 CLI 调用仍使用桌面自带二进制。要持久生效，在用户级 `~/.local/share/applications/chatgpt.desktop` 中保留系统启动项并将 Exec 改为 `/usr/bin/env "CODEX_CLI_PATH=/绝对路径/bin/codex-desktop-shared" /usr/bin/chatgpt %U`。如果安装路径有差异，可用 `INTERRUPT_DESKTOP_CODEX_BINARY` 指定桌面自带的 CLI。真实桌面客户端已验证初始化，共享后端上的事件收发由协议测试覆盖。桌面内置的 `codex_app` 工具需要桌面应用提供的 IPC 连接，当前共享接入覆盖普通 Codex 线程和 interrupt 事件。删除该用户启动项并重新打开应用可恢复系统默认配置。
+
+### 自动检查 VS Code 和 ChatGPT 桌面端更新
+
+`interrupt-server enable-updates` 启用用户级定时器，每 30 分钟检查本机的 VS Code、Remote SSH 扩展和 ChatGPT 桌面端自带的 Codex CLI。它按 Codex CLI 版本挑选候选，在临时目录和独立 socket 上验证两种适配器，并确认 App Server 启动了候选版本自带的 Code Mode host。两端分别创建线程和登记事件，另一端必须能读回原线程里的回执。检查使用本地模拟模型，不读取在用的对话或订阅。遇到无法识别的客户端 App Server 启动参数，适配器会报错并退出，避免窗口意外连接到另一个后端。
+
+通过检查的版本会连同 CLI 随附文件暂存在共享服务目录。自动切换时，入口短暂停止接收新请求，并检查在途请求、正在运行的回合、活跃 Goal 和仍在 App Server 单元内的其他工作。空闲连接、已加载的空闲线程、以及独立 scope 中的 worker 和监听器可以继续等待。切换后客户端可通过原 socket 重新连接，旧版二进制保留为 `~/.local/lib/interrupt-mcp/codex-previous`。旧版直连服务首次迁移仍使用原有空闲检查，首次进入新架构后才使用新的请求入口。
+
+```sh
+interrupt-server verify             # 独立验证当前版本的两个适配器
+interrupt-server check-updates      # 立即检查并暂存，当前服务继续运行
+journalctl --user -u interrupt-mcp-update.service
+interrupt-server disable-updates    # 停止定期检查，已暂存的版本仍会在启动时生效
+```
 
 ### 按 SSH 主机隔离 VS Code 配置
 

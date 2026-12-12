@@ -1,0 +1,12 @@
+[Unit]
+Description=Supervise interrupt MCP delivery scopes
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/interrupt-server restore-deliveries
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+[Install]
+WantedBy=default.target

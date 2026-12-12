@@ -1,10 +1,13 @@
 [Unit]
 Description=Shared Codex App Server for interrupt-mcp
+Wants=interrupt-mcp-delivery.service
 
 [Service]
 Type=exec
+ExecStartPre=%h/.local/bin/interrupt-server activate-update
 ExecStart=%h/.local/lib/interrupt-mcp/start-shared-server
 Environment=INTERRUPT_CODEX_BINARY=%h/.local/lib/interrupt-mcp/codex
+Environment=INTERRUPT_MANAGED_GATEWAY=1
 Restart=on-failure
 RestartSec=3
 UMask=0077

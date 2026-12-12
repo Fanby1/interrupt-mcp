@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for compatible VS Code and ChatGPT Codex updates
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=30min
+Unit=interrupt-mcp-update.service
+
+[Install]
+WantedBy=timers.target

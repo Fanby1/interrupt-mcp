@@ -6,8 +6,12 @@ socket="${INTERRUPT_APP_SERVER_SOCKET:-${XDG_RUNTIME_DIR:?}/interrupt-mcp/app.so
 export INTERRUPT_APP_SERVER_SOCKET="$socket"
 root=$(dirname "$(dirname "$(readlink -f "$0")")")
 mkdir -p -- "$(dirname -- "$socket")"
-"$root/.venv/bin/python" "$root/interrupt.py" restore-subscriptions &
-exec "${INTERRUPT_CODEX_BINARY:-codex}" \
+set -- "${INTERRUPT_CODEX_BINARY:-codex}" \
     -c features.code_mode_host=true -c features.windows_sandbox_service=true \
     -c "mcp_servers.interrupt.env.INTERRUPT_APP_SERVER_SOCKET=\"$socket\"" \
-    app-server --listen "unix://$socket"
+    app-server
+if [ "${INTERRUPT_MANAGED_GATEWAY:-}" = 1 ]; then
+    exec "$root/.venv/bin/python" "$root/shared_router.py" "$socket" "$@"
+fi
+"$root/.venv/bin/python" "$root/interrupt.py" restore-subscriptions &
+exec "$@" --listen "unix://$socket"

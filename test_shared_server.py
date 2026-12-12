@@ -99,9 +99,10 @@ async def probe(workspace, disconnect, unit=None):
             client = None
         if unit:
             proc_dir = Path("/proc") / str(watcher["pid"])
-            assert unit in (proc_dir / "cgroup").read_text()
+            assert watcher["unit"] in (proc_dir / "cgroup").read_text()
+            assert unit not in (proc_dir / "cgroup").read_text()
             await command("systemctl", "--user", "stop", unit)
-            assert not proc_dir.exists() or ") Z " in (proc_dir / "stat").read_text()
+            assert proc_dir.exists() and ") Z " not in (proc_dir / "stat").read_text()
         receipt = secrets.token_hex(8)
         emitter = await asyncio.create_subprocess_exec(
             channel["emitter"], "emit", "demo.ready", json.dumps({"receipt": receipt}),

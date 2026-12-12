@@ -105,8 +105,9 @@ class LargeDeliveryTests(unittest.IsolatedAsyncioTestCase):
             path = str(Path(directory) / "app.sock")
             async with unix_serve(server, path, max_size=message_limit()):
                 output = io.StringIO()
-                with patch.dict(os.environ, {"INTERRUPT_APP_SERVER_SOCKET": path}), redirect_stdout(output):
-                    await asyncio.wait_for(deliver("test-thread", "existing completion event"), 30)
+                with patch.dict(os.environ, {"INTERRUPT_APP_SERVER_SOCKET": path + ".other"}), redirect_stdout(output):
+                    await asyncio.wait_for(
+                        deliver("test-thread", "existing completion event", socket_path=path), 30)
                 self.assertEqual(status, "active")
                 self.assertEqual(methods.count("turn/start"), 1)
                 self.assertIn("Waiting for active thread", output.getvalue())

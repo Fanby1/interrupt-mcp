@@ -4,13 +4,19 @@ set -eu
 root=$(dirname "$(dirname "$(readlink -f "$0")")")
 server=no
 desktop_tools=no
+startup_config=no
 for arg in "$@"; do
     case "$arg" in
         app-server) server=yes ;;
         plugins.codex-app-tools@openai-bundled.mcp_servers.codex_app.enabled=true) desktop_tools=yes ;;
+        --print-startup-config) startup_config=yes ;;
     esac
 done
-if [ "$server" = yes ] && [ "$desktop_tools" = yes ]; then
-    exec "$root/.venv/bin/python" "$root/shared_client.py"
+if [ "$server" = yes ] && [ "$startup_config" = no ]; then
+    if [ "$desktop_tools" = yes ]; then
+        exec "$root/.venv/bin/python" "$root/shared_client.py"
+    fi
+    printf 'Unsupported ChatGPT desktop App Server launch; update the shared adapter before opening the app.\n' >&2
+    exit 2
 fi
-exec /usr/lib/chatgpt/resources/codex "$@"
+exec "${INTERRUPT_DESKTOP_CODEX_BINARY:-/usr/lib/chatgpt/resources/codex}" "$@"

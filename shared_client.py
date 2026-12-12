@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from websockets.asyncio.client import unix_connect
+from websockets.exceptions import InvalidHandshake
 from transport_limits import message_limit
 
 
@@ -45,4 +46,8 @@ async def bridge(path):
 
 
 if __name__ == "__main__":
-    asyncio.run(bridge(socket_path()))
+    try:
+        asyncio.run(bridge(socket_path()))
+    except (OSError, TimeoutError, InvalidHandshake) as error:
+        print(f"Shared App Server connection failed: {error}", file=sys.stderr)
+        sys.exit(1)
