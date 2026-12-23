@@ -1,23 +1,59 @@
 """Regressions for draining clients and recovering uncertain event submissions."""
 import asyncio
-from contextlib import redirect_stdout
+from contextlib import asynccontextmanager, redirect_stdout
 import fcntl
 import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from websockets.asyncio.client import unix_connect
 from websockets.asyncio.server import unix_serve
 
-from goal_delivery import AppServerDisconnected, deliver
+from goal_delivery import AppServerDisconnected, deliver, handoff_goal
 from shared_router import DEFERRED, route
 from subscriptions import Receipt
 
 
 class DecoupledTests(unittest.IsolatedAsyncioTestCase):
+    async def test_handoff_only_starts_a_turn_without_overrides_for_an_idle_paused_goal(self):
+        objective = "Continue the migration and run the existing tests."
+        for status, goal_status in (("idle", "paused"), ("active", "paused"), ("idle", "active")):
+            with self.subTest(status=status, goal_status=goal_status):
+                async def rpc(method, params):
+                    if method == "thread/read":
+                        return {"thread": {"status": {"type": status}}}
+                    if method == "thread/goal/get":
+                        return {"goal": {"status": goal_status, "objective": objective}}
+                    if method == "turn/start":
+                        return {"turn": {"id": "new-turn"}}
+                    self.fail(method)
+
+                call = AsyncMock(side_effect=rpc)
+
+                @asynccontextmanager
+                async def connection(binary, socket_path):
+                    self.assertEqual(socket_path, "/shared.sock")
+                    yield call, None
+
+                with patch("goal_delivery.app_server", connection):
+                    if status == "idle" and goal_status == "paused":
+                        result = await handoff_goal("thread", socket_path="/shared.sock")
+                        self.assertEqual(result, {
+                            "thread_id": "thread", "turn_id": "new-turn",
+                        })
+                        method, params = call.await_args.args
+                        self.assertEqual(method, "turn/start")
+                        self.assertNotIn("model", params)
+                        self.assertNotIn("effort", params)
+                        self.assertTrue(params["input"][0]["text"].endswith(objective))
+                    else:
+                        with self.assertRaises(ValueError):
+                            await handoff_goal("thread", socket_path="/shared.sock")
+                        self.assertNotIn("turn/start", [args.args[0] for args in call.await_args_list])
+
     async def test_active_turn_acceptance_and_recovery(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for disconnect in (False, True):

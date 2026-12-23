@@ -1,5 +1,6 @@
-"""Deliver one event to a Codex thread through App Server."""
+"""Deliver events and hand off paused Goals through Codex App Server."""
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,8 @@ class RequestRejected(RuntimeError):
     pass
 
 
-async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receipt=None):
+@asynccontextmanager
+async def app_server(binary, socket_path, on_notification=None):
     command = [binary, "app-server"]
     env = None
     if socket_path:
@@ -30,8 +32,6 @@ async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receip
         *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         env=env, limit=message_limit())
     seq = 0
-    completed = {}
-    replies = {}
 
     async def send(message):
         proc.stdin.write((json.dumps(message) + "\n").encode())
@@ -47,11 +47,8 @@ async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receip
         if method and "id" in message:
             await send({"id": message["id"], "error": {"code": -32601,
                         "message": "Unattended event listener cannot answer interactive requests"}})
-        elif method == "turn/completed":
-            turn = params["turn"]
-            completed[turn["id"]] = turn
-        elif method == "item/completed" and params["item"]["type"] == "agentMessage":
-            replies[params["turnId"]] = params["item"]["text"]
+        elif on_notification and method:
+            on_notification(method, params)
         return message
 
     async def call(method, params):
@@ -72,6 +69,58 @@ async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receip
             raise
         except (ConnectionError, TimeoutError) as error:
             raise AppServerDisconnected(f"{method} failed on Codex App Server ({endpoint})") from error
+
+    try:
+        await call("initialize", {"clientInfo": {"name": "interrupt_listener", "version": "1"},
+                                  "capabilities": {"experimentalApi": True}})
+        await send({"method": "initialized"})
+        yield call, read
+    finally:
+        proc.stdin.close()
+        try:
+            await asyncio.wait_for(proc.wait(), 3)
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+
+
+async def handoff_goal(thread_id, *, socket_path):
+    if not socket_path:
+        raise ValueError("Goal handoff requires a shared Codex App Server")
+    target = {"threadId": str(thread_id)}
+    async with app_server("codex", socket_path) as (call, _):
+        status = (await call("thread/read", dict(target, includeTurns=False)))["thread"]["status"]["type"]
+        if status == "notLoaded":
+            await call("thread/resume", target)
+        goal = (await call("thread/goal/get", target))["goal"]
+        if not goal or goal["status"] != "paused":
+            raise ValueError("Pause the target thread's legacy Goal before handing it off")
+        status = (await call("thread/read", dict(target, includeTurns=False)))["thread"]["status"]["type"]
+        if status != "idle":
+            raise ValueError("Wait until the target thread is idle before handing off its Goal")
+        prompt = ("Continue the paused Goal below using this thread's history and current workspace. "
+                  "Follow its existing constraints and completion criteria. Leave the legacy Goal paused.\n\n"
+                  + goal["objective"])
+        try:
+            result = await call("turn/start", dict(target,
+                                input=[{"type": "text", "text": prompt}]))
+        except UpgradeInProgress:
+            raise
+        except AppServerDisconnected as error:
+            raise RuntimeError("Goal handoff could not be confirmed. Check the target thread before retrying.") from error
+        return {"thread_id": str(thread_id), "turn_id": result["turn"]["id"]}
+
+
+async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receipt=None):
+    completed = {}
+    replies = {}
+
+    def capture(method, params):
+        if method == "turn/completed":
+            turn = params["turn"]
+            completed[turn["id"]] = turn
+        elif method == "item/completed" and params["item"]["type"] == "agentMessage":
+            replies[params["turnId"]] = params["item"]["text"]
 
     async def steer_active_turn(target, event_input):
         try:
@@ -163,10 +212,7 @@ async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receip
                 raise RuntimeError("Previous event turn did not complete", turn.get("error"), turn["status"])
             await asyncio.sleep(2)
 
-    try:
-        await call("initialize", {"clientInfo": {"name": "interrupt_listener", "version": "1"},
-                                  "capabilities": {"experimentalApi": True}})
-        await send({"method": "initialized"})
+    async with app_server(binary, socket_path, capture) as (call, read):
         target = {"threadId": str(thread_id)}
         saved = receipt.load() if receipt else None
         if saved:
@@ -199,10 +245,3 @@ async def deliver(thread_id, prompt, binary="codex", *, socket_path=None, receip
         if completed[turn_id]["status"] != "completed":
             raise RuntimeError("Event turn did not complete", completed[turn_id].get("error"))
         print(replies.get(turn_id, ""), flush=True)
-    finally:
-        proc.stdin.close()
-        try:
-            await asyncio.wait_for(proc.wait(), 3)
-        except TimeoutError:
-            proc.kill()
-            await proc.wait()

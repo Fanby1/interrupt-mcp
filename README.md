@@ -67,6 +67,12 @@ systemd-run --user --collect --working-directory="$PWD" --setenv="PATH=$PATH" \
 
 订阅即授权向指定线程投递下一条事件，并在空闲线程上恢复已暂停的传统 Goal。
 
+## 在原线程中接管已暂停的 Goal
+
+先暂停旧 Goal，等目标线程空闲。然后在同一个共享 App Server 上的另一个 Codex 会话中，调用 `handoff_goal_to_persistent(thread_id)`，其中 `thread_id` 是目标线程 UUID。也可以从外部 App Server 客户端直接调用该 MCP 工具。
+
+工具读取原目标，在目标线程中启动新回合。模型和推理强度由目标线程和 App Server 的配置决定，工具不会强制开启 `persistent` 模式。新回合沿用该线程的历史和工作区，旧 Goal 保持暂停。App Server 接受后，工具返回 `thread_id` 和 `turn_id`。如果调用在提交时断开，请先检查目标线程，再决定是否重试。
+
 ## 让客户端断开后仍能恢复 Goal
 
 默认监听器会启动独立的 App Server。如果原 IDE 仍持有线程写入权，即使 Goal 已暂停，独立服务的 `thread/resume` 也可能报告 `already has an active writer`。要支持这种场景，让客户端和监听器从一开始就使用执行主机上的同一个常驻 App Server。已有线程切换后，原服务仍须释放线程，重启监听器本身无法完成迁移。

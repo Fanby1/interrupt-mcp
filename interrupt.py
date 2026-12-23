@@ -15,7 +15,7 @@ import sys
 import time
 from uuid import UUID
 
-from goal_delivery import AppServerDisconnected, deliver
+from goal_delivery import AppServerDisconnected, deliver, handoff_goal
 import subscriptions
 import work_units
 
@@ -251,6 +251,13 @@ def serve():
         App Server, this can steer its active turn, including a Persistent-mode turn.
         An idle thread gets a new turn and resumes any paused Goal. Returns immediately."""
         return arm(thread_id, channel, after)
+
+    @server.tool()
+    async def handoff_goal_to_persistent(thread_id: UUID) -> dict:
+        """Continue a paused Goal in an idle thread using its configured model and reasoning effort.
+        Call from another thread on the same shared App Server, or from an external client.
+        The original Goal stays paused. Returns the new turn ID after App Server accepts it."""
+        return await handoff_goal(thread_id, socket_path=os.environ.get("INTERRUPT_APP_SERVER_SOCKET"))
 
     server.run(transport="stdio")
 
