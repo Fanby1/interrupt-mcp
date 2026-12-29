@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import sys
 import tempfile
 from unittest.mock import patch
 
@@ -17,9 +18,9 @@ from approval_probe import respond
 
 @asynccontextmanager
 async def desktop(root, env, thread=None):
-    args = ["codex://threads/" + thread] if thread else []
+    args = [thread] if thread else []
     proc = await asyncio.create_subprocess_exec(
-        "/usr/lib/chatgpt/ChatGPT", "--disable-gpu", "--user-data-dir=" + str(root / "data"), *args,
+        sys.executable, "-Im", "interrupt_v2.cli", "--home", str(root / "profile"), "desktop", *args,
         cwd=root, env=env, start_new_session=True, stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL)
     try:

@@ -204,3 +204,15 @@ interrupt --home PROFILE cutover return --clients-closed --review REVIEW_ID
 ```
 
 清单、切换批次或身份变化会阻止回退。返回 restored 后旧入口重新可用，候选保留暂停状态与所有数据。用户会话运行时目录、原服务文件、锁和旧依赖必须保持可用。机器重启、注销或人工修改服务后的恢复尚未验证。
+
+## Linux Desktop 独立入口
+
+仅用于独立候选环境。使用安装了当前版本的虚拟环境，在新的私有 PROFILE 中选择模型提供商并启用 Full。Session 必须使用 Desktop 自带的 Codex。同一候选的终端也会使用该二进制。不要替换现有服务的 Codex。
+
+```sh
+interrupt --home PROFILE enable full --codex /usr/lib/chatgpt/resources/codex
+interrupt --home PROFILE desktop
+interrupt --home PROFILE desktop THREAD_ID
+```
+
+后两条分别打开界面和接回指定 UUID。使用 PROFILE/desktop 保存界面数据，PROFILE/codex 保存 Codex 配置，启动期间持有客户端共享锁。退出应用后再执行升级。该入口不修改 .desktop 文件，不接管旧线程。仅验证过 Linux Desktop 26.1117.41037 的共享 App Server 协议。应用专属 IPC 工具未启用。遇到未知启动参数会拒绝连接，避免意外启动第二个写入者。

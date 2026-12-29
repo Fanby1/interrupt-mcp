@@ -222,3 +222,7 @@ Desktop 26.1117.41037 和自带 Codex 0.171.0-alpha.13 在独立虚拟显示器�
 在装有候选包的独立 Python 环境、可交互的隔离 X11 显示器上运行 `python experiments/desktop_roundtrip.py`。在 100 秒内完成引导，在 Codex 中发送 `warmup desktop`。测试关闭首个客户端并发布一次事件，等待后台回合进入 waiting_on_approval，再自动打开原线程。150 秒内在 deny-test 写权限提示上选择拒绝。脚本核对同一审批请求的权限响应为空、原首轮 ID 不变、仅新增一个匹配投递的回合、目录为空且投递完成。拒绝后回环模型正常结束。超时清理不能作为拒绝证据。
 
 该实验使用临时 HOME、回环模型和实验启动器。未覆盖 Desktop 专属 IPC、正式启动器切换与回退、其他操作系统或真实第三方服务的图形客户端审批。保留正式切换限制。
+
+### 安装包内的 Desktop 启动器
+
+将实验脚本内的临时 shell 适配器移除后，使用独立环境安装的 interrupt-desktop-codex 和 CLI 的 desktop 子命令重复上述实验，通过。另以 `xvfb-run -a python experiments/desktop_probe.py --terminal-handoff` 验证 Desktop 仅列出线程时，终端能接回、独占审批并取消，回合为 interrupted。两项实验均使用临时服务和配置，未替换系统默认入口。

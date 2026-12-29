@@ -11,6 +11,7 @@ dependencies = ["mcp==1.30.0", "watchdog==6.0.0", "platformdirs>=4,<5", "psutil>
 [project.scripts]
 interrupt = "interrupt_v2.cli:main"
 interrupt-codex = "interrupt_v2.client:adapter"
+interrupt-desktop-codex = "interrupt_v2.desktop:adapter"
 
 [tool.setuptools.packages.find]
 where = ["src"]
