@@ -43,3 +43,9 @@ LAB_CODEX="$HOME/.local/lib/interrupt-mcp/codex" .venv-v2/bin/python experiments
 [三平台原生服务验收](https://github.com/Fanby1/interrupt-mcp/actions/runs/52478795771) 在 Ubuntu、macOS 和 Windows 的独立日志里均记录了 23 项测试、原生任务隔离和真实服务对安装实验的通过结果，没有跳过系统服务测试。临时服务调用 systemd、launchd 或当前用户计划任务。隔离实验通过独立调度的 Worker 在停止两个模拟服务之后写出结果。安装实验另行验证真实 Session 和 Delivery 可启动、诊断、执行 demo、停用并保留数据库。Windows 采用单独的 Job Object 让 App Server 随 Session 结束。操作见 [Full 隔离试运行](v2-full.md)，取代上文早期仅 Linux 前台可用的限制。
 
 未覆盖登录后自启动、机器重启、真实账号线程接回、用户审批、版本切换及活跃线程检查与新请求之间的竞态。安装不改变旧客户端路由。
+
+## v2 版本切换
+
+[跨版本实验](https://github.com/Fanby1/interrupt-mcp/actions/runs/52480199995) 的三个系统均通过 28 项测试，并分别记录了 2.0.0a1 → 2.0.0a2 → 2.0.0a1。旧包构建自 9cec410，新包构建自 8e0830a。真实服务对使用不同的独立解释器。实验验证了后端标识、运行中进程、重复请求返回的任务 ID、事件载荷与完成状态。Linux 本机额外设置 LAB_FAIL_INSTALL=1，注入候选 Session 已启动但 Delivery 注册失败的情形，验证原服务恢复和任务存活。
+
+这些演练只覆盖隔离的 v2 版本，不代表 v1 正式客户端已经迁移。真实账号绑定、活动线程的独占写入、审批流、GUI 客户端重新接入和旧任务排空仍需验证。

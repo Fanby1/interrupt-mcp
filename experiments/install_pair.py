@@ -55,6 +55,35 @@ async def exercise(home):
             host.remove(role, persistent=True)
 
 
+async def fail_install(home, staged, original, process):
+    """Inject one registration failure after the real candidate Session starts."""
+    from unittest.mock import patch
+    from interrupt_v2.releases import switch
+    install = Native.install
+    attempts = []
+
+    def inject(host, role, argv, persistent=False):
+        attempts.append((role, argv[0]))
+        if role == "delivery" and argv[0] == staged["python"]:
+            raise RuntimeError("injected registration error")
+        return install(host, role, argv, persistent)
+
+    with patch.object(Native, "install", inject):
+        try:
+            await switch(home, staged["release"])
+        except RuntimeError as exc:
+            assert str(exc) == "injected registration error"
+        else:
+            raise AssertionError("fault was not injected")
+    assert len(attempts) == 4
+    for service in ("session", "delivery"):
+        info = await rpc.call(home, service, "health")
+        assert info["python"] == original[service]["python"]
+    assert info["gate"] == original["delivery"]["gate"]
+    assert not (home / "switch.json").exists() and process.is_running()
+    print("PASS: actual previous services recovered after candidate registration failure")
+
+
 async def upgrade(home, cli):
     from interrupt_v2.events import read
     import psutil
@@ -85,6 +114,8 @@ subprocess.run([*json.loads(os.environ["INTERRUPT_PUBLISH"]), "done", "one"],
         pid = int((home / "running").read_text())
         process = psutil.Process(pid)
         assert not (await cli("disable", "full", code=2))["disabled"]
+        if os.environ.get("LAB_FAIL_INSTALL"):
+            await fail_install(home, staged, original, process)
         for action in (("upgrade", staged["release"]), ("rollback",)):
             result = await cli(*action)
             if "LAB_PREVIOUS" in os.environ:
