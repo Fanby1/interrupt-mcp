@@ -48,3 +48,13 @@ interrupt --home PROFILE deliveries list
 6. 如果管理进程意外退出并留下 switch.json，先保留日志和状态，再执行 `interrupt --home PROFILE recover`。停止服务前只恢复原接收策略，替换期间恢复原版本，提交之后只继续验证和启用候选版本。身份无法核实时保留维护状态，不能强行删除日志。
 
 数据库结构或协议不兼容的更新会被拒绝。暂存过程会保留安装目录，不自动清理。业务事件和 Worker 结果独立于 control.sqlite，不能用单份控制库备份代替完整的数据目录。
+
+## 连接测试客户端
+
+Session 在启动本机 Codex 时通过命令行配置独立的 Full MCP，避免修改已有客户端的全局注册。当前接入点如下。
+
+- `interrupt --home PROFILE connect` 启动与该服务匹配的原生 Codex 终端，使用当前 Session 的认证地址。重连既有线程使用 `connect resume THREAD_ID`。请只在自己的交互终端中登录，勿发送凭据或终端环境。
+- `interrupt --home PROFILE bridge` 为一个 App Server stdio 客户端提供独立 WebSocket 连接。每行一条协议消息，双向保留 ID。后端断开时退出，不重发请求。该入口使用 App Server 协议，不能当成 MCP stdio 入口。
+- `interrupt --home PROFILE mcp --mode full` 供直接使用 MCP 的客户端注册。当前只支持 notify 动作，绑定必须由已验证的 Session 确认。没有可验证身份时仍可使用本地事件和受管任务。
+
+升级时已有客户端可能断线，重新执行 connect 或重启对应的适配器。尚未完成 VS Code 和 Desktop 正式配置切换，也没有自动接管旧版线程。

@@ -49,3 +49,11 @@ LAB_CODEX="$HOME/.local/lib/interrupt-mcp/codex" .venv-v2/bin/python experiments
 [跨版本实验](https://github.com/Fanby1/interrupt-mcp/actions/runs/52480199995) 的三个系统均通过 28 项测试，并分别记录了 2.0.0a1 → 2.0.0a2 → 2.0.0a1。旧包构建自 9cec410，新包构建自 8e0830a。真实服务对使用不同的独立解释器。实验验证了后端标识、运行中进程、重复请求返回的任务 ID、事件载荷与完成状态。Linux 本机额外设置 LAB_FAIL_INSTALL=1，注入候选 Session 已启动但 Delivery 注册失败的情形，验证原服务恢复和任务存活。
 
 这些演练只覆盖隔离的 v2 版本，不代表 v1 正式客户端已经迁移。真实账号绑定、活动线程的独占写入、审批流、GUI 客户端重新接入和旧任务排空仍需验证。
+
+## 客户端连接与身份边界
+
+[三平台客户端实验](https://github.com/Fanby1/interrupt-mcp/actions/runs/52483570123) 三端分别执行 30 项测试。在 a2 服务运行期间，第一个独立 stdio 客户端通过真实 Codex App Server 调用 Full MCP 启动 demo，第二个连接验证相同临时线程可见，读取同一事件并核对 run_id 对应的通道。两个客户端都退出后等待任务完成，再回退到 a1。审批请求转发和拒绝通过模拟协议测试，未验证真实 GUI 的审批归属。
+
+Linux 本机另行使用 experiments/live_reconnect.py 手动测试已有共享后端。首次连接只创建独立的临时工作区及新的持久测试线程。第二次连接发起一次真实模型调用后断开。第三次连接核对唯一回合、回合 ID 和随机回执，再归档测试线程。实验通过。脚本只在显式传入 --socket 时运行，消耗模型额度，不在 CI 运行。此证据属于已有后端，不证明 v2 已获得该账户身份。
+
+独立 v2 配置下原生 CLI 实测可进入登录界面。已有自定义提供方没有返回活跃 ChatGPT 用户及工作区 ID，因而自动绑定仍受限。不能把配置名称、URL、令牌摘要或仅能连接 socket 当成已验证的账户身份。正式服务暂不切换。
