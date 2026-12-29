@@ -28,6 +28,7 @@ jobs:
           node-version: '22'
       - run: python -m pip install watchdog==6.0.0 websockets==15.0.1
       - run: python -m pip install .
+      - run: python -m pip wheel --no-deps . -w lab-wheels
       - run: interrupt init --mode local
       - run: python -m unittest discover -s tests -v
       - run: python experiments/native_isolation.py
@@ -39,6 +40,8 @@ jobs:
           name = "codex.exe" if os.name == "nt" else "codex"
           binary, = pathlib.Path("lab-tools").glob("**/vendor/*/bin/" + name)
           os.environ["LAB_CODEX"] = str(binary.resolve())
+          wheel, = pathlib.Path("lab-wheels").glob("interrupt_mcp-*.whl")
+          os.environ["LAB_WHEEL"] = str(wheel.resolve())
           subprocess.run([sys.executable, "experiments/probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/session_probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/install_pair.py"], check=True)

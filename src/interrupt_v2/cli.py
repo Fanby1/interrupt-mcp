@@ -30,10 +30,21 @@ def main():
     commands.add_parser("maintenance").add_argument("mode", choices=["open", "draining", "paused"])
     for table in ("runs", "watches", "deliveries"):
         commands.add_parser(table).add_argument("action", choices=["list"])
+    commands.add_parser("stage").add_argument("wheel")
+    commands.add_parser("upgrade").add_argument("release")
+    commands.add_parser("rollback")
+    commands.add_parser("recover")
     args = parser.parse_args()
     home = Path(args.home or os.getenv("INTERRUPT_V2_HOME") or user_state_path("interrupt-v2", appauthor=False)).resolve()
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if args.command == "init":
+    if args.command == "stage":
+        from .releases import stage
+        print(json.dumps(stage(home, args.wheel)))
+    elif args.command in ("upgrade", "rollback", "recover"):
+        from .releases import switch
+        print(json.dumps(asyncio.run(switch(home, getattr(args, "release", None),
+                                           recover=args.command == "recover"))))
+    elif args.command == "init":
         print(json.dumps({"home": str(home), "mode": "local",
                           "mcp": [sys.executable, "-m", "interrupt_v2.cli", "--home", str(home), "mcp"]}))
     elif args.command == "mcp":

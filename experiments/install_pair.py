@@ -40,6 +40,8 @@ async def exercise(home):
                     raise RuntimeError(result["status"])
                 await asyncio.sleep(.25)
         assert (await cli("runs", "list"))["items"][0]["exit_code"] == 0
+        if "LAB_WHEEL" in os.environ:
+            await upgrade(home, cli)
         assert (await cli("disable", "full"))["disabled"]
         assert not (home / "services.json").exists()
         assert (home / "control.sqlite").exists()
@@ -47,6 +49,54 @@ async def exercise(home):
     finally:
         for role in ("delivery", "session"):
             host.remove(role, persistent=True)
+
+
+async def upgrade(home, cli):
+    from interrupt_v2.events import read
+    import psutil
+
+    staged = await cli("stage", os.environ["LAB_WHEEL"])
+    worker = home / "long.py"
+    worker.write_text("""
+import os, json, sys, subprocess, time
+from pathlib import Path
+folder = Path(__file__).parent
+(folder / "running").write_text(str(os.getpid()))
+until = time.monotonic() + 300
+while not (folder / "finish").exists():
+    if time.monotonic() > until:
+        sys.exit(2)
+    time.sleep(.2)
+subprocess.run([*json.loads(os.environ["INTERRUPT_PUBLISH"]), "done", "one"],
+               input=json.dumps(os.getpid()).encode(), check=True)
+""", encoding="utf8")
+    (home / "jobs.json").write_text(json.dumps({"long": [sys.executable, str(worker)]}))
+    spec = dict(job="long", params={}, request_id="long")
+    original = await cli("status")
+    run = await rpc.call(home, "delivery", "run_start", **spec)
+    try:
+        async with asyncio.timeout(45):
+            while (await rpc.call(home, "delivery", "run_get", run_id=run["run_id"]))["status"] != "running":
+                await asyncio.sleep(.25)
+        pid = int((home / "running").read_text())
+        process = psutil.Process(pid)
+        assert not (await cli("disable", "full", code=2))["disabled"]
+        for action in (("upgrade", staged["release"]), ("rollback",)):
+            result = await cli(*action)
+            health = await cli("status")
+            assert health["session"]["backend"] == original["session"]["backend"]
+            assert result["active"]["python"] == health["delivery"]["python"] == health["session"]["python"]
+            assert (home / result["backup"]).is_file()
+            assert process.is_running()
+            assert await rpc.call(home, "delivery", "run_start", **spec) == run
+        assert health["delivery"]["python"] == original["delivery"]["python"]
+    finally:
+        (home / "finish").touch()
+    async with asyncio.timeout(45):
+        while (await rpc.call(home, "delivery", "run_get", run_id=run["run_id"]))["status"] != "completed":
+            await asyncio.sleep(.25)
+    assert read(home / "channels", run["channel_id"], 0, "done")["payload"] == pid
+    print("PASS: release swap and rollback retained backend, live worker, request IDs and event")
 
 
 if sys.platform.startswith("linux") and subprocess.call(

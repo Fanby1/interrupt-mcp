@@ -78,17 +78,21 @@ async def disable(home, mode):
             if not snapshot["idle"] and mode != "paused":
                 return {"disabled": False, **snapshot}
         if "session" in state["installed"]:
-            from .session import connection
-            async with asyncio.timeout(12):
-                info = await call(home, "session", "connect")
-                async with connection(info) as client:
-                    page = await client.request("thread/loaded/list")
-                    if page.get("nextCursor"):
-                        return {"disabled": False, "reason": "more threads require inspection"}
-                    for thread_id in page["data"]:
-                        thread = (await client.request("thread/read", threadId=thread_id,
-                                                       includeTurns=False))["thread"]
-                        if thread["status"]["type"] not in ("idle", "notLoaded"):
-                            return {"disabled": False, "reason": "active thread", "thread_id": thread_id}
+            await check_threads(home)
         await remove_registered(home, state, Native(home))
         return {"disabled": True, "retained": str(home)}
+
+
+async def check_threads(home):
+    from .session import connection
+    async with asyncio.timeout(12):
+        info = await call(home, "session", "connect")
+        async with connection(info) as client:
+            page = await client.request("thread/loaded/list")
+            if page.get("nextCursor"):
+                raise ValueError("more threads require inspection")
+            for thread_id in page["data"]:
+                thread = (await client.request("thread/read", threadId=thread_id,
+                                               includeTurns=False))["thread"]
+                if thread["status"]["type"] not in ("idle", "notLoaded"):
+                    raise ValueError("active thread: " + thread_id)

@@ -9,6 +9,7 @@ from . import events
 from .emitter import database
 
 
+SCHEMA_VERSION = 1
 SCHEMA = """
 CREATE TABLE bindings(
  binding_id TEXT PRIMARY KEY, backend_id TEXT NOT NULL, account_ref TEXT NOT NULL,
@@ -62,7 +63,7 @@ class Control:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 db.executescript("BEGIN IMMEDIATE;" + SCHEMA + "COMMIT;")
-            elif version != 1:
+            elif version != SCHEMA_VERSION:
                 raise RuntimeError("unknown control database version")
 
             db.execute("CREATE TABLE IF NOT EXISTS service_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")

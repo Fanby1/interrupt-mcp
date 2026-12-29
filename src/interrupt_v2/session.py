@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import sys
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
@@ -121,7 +122,7 @@ async def serve(home, binary):
                 if method == "connect":
                     return info
                 if method == "health":
-                    return dict(state="ready", backend=info["backend"], pid=proc.pid)
+                    return dict(state="ready", backend=info["backend"], pid=proc.pid, python=sys.executable)
                 raise ValueError("unknown method")
 
             async with listen(home, "session", handle):
