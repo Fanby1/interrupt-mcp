@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "interrupt-mcp"
+version = "2.0.0a1"
+requires-python = ">=3.11"
+dependencies = ["mcp==1.30.0", "watchdog==6.0.0", "platformdirs>=4,<5"]
+
+[project.scripts]
+interrupt = "interrupt_v2.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
