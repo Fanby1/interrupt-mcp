@@ -122,3 +122,17 @@ class RehearsalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await preflight.rehearse())["state"], "rehearsed_idle")
         subscriptions.remember(("socket", "root", "a", "thread", 0))
         self.assertFalse((await preflight.rehearse())["freeze_attempted"])
+
+
+class ReceiptInventoryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_match_only_exact_turn_and_redact(self):
+        client = AsyncMock()
+        client.request.side_effect = [
+            {"data": [{"id": "other", "status": "completed"}], "nextCursor": "cursor"},
+            {"data": [{"id": "target", "status": "interrupted", "items": ["private"]}]},
+            {"data": []},
+        ]
+        counts = await preflight.receipt_states(client, [("thread", "target"), ("thread", "missing")])
+        self.assertEqual(counts, {"interrupted": 1, "unknown": 1})
+        self.assertEqual(client.request.await_args_list[1].kwargs["cursor"], "cursor")
+        self.assertNotIn("cursor", client.request.await_args_list[2].kwargs)

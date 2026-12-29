@@ -10,7 +10,6 @@ import sqlite3
 import subprocess
 import sys
 
-
 from .session import Client, active_goal
 
 
@@ -48,13 +47,44 @@ def scopes():
     return sum(line.split()[0].endswith(".scope") for line in result.stdout.splitlines() if line.strip())
 
 
-async def loaded(path):
+def receipt_keys(path, endpoint):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        return db.execute("SELECT thread,turn_id FROM delivery_receipts "
+                          "WHERE socket=? AND turn_id IS NOT NULL LIMIT 51", (str(endpoint),)).fetchall()
+
+
+async def receipt_states(client, keys):
+    """Only count exact turn IDs. Never infer completion from thread idleness."""
+    counts = Counter()
+    for thread, turn in keys[:50]:
+        params = {}
+        for _ in range(15):
+            page = await client.request("thread/turns/list", threadId=thread, limit=10, **params)
+            match = next((t for t in page["data"] if t["id"] == turn), None)
+            if match:
+                status = match["status"]
+                counts[status if status in ("completed", "interrupted", "failed", "inProgress")
+                       else "unknown"] += 1
+                break
+            cursor = page.get("nextCursor")
+            if not cursor or cursor == params.get("cursor"):
+                counts["unknown"] += 1
+                break
+            params = {"cursor": cursor}
+        else:
+            counts["unknown"] += 1
+    return dict(counts)
+
+
+async def loaded(path, *, receipts=None):
     from websockets.asyncio.client import unix_connect
     async with asyncio.timeout(15), unix_connect(str(path), max_size=32 * 1024 * 1024) as ws:
         client = Client(ws)
         await client.request("initialize", clientInfo=dict(name="interrupt_inventory", version="2"),
                              capabilities=dict(experimentalApi=True))
         await ws.send(json.dumps({"method": "initialized"}))
+        if receipts is not None:
+            return await receipt_states(client, receipts)
         counts = Counter()
         cursor = None
         seen = set()
@@ -76,7 +106,7 @@ async def loaded(path):
             seen.add(cursor)
 
 
-async def inspect(*, backend=None):
+async def inspect(*, backend=None, audit=False):
     if not sys.platform.startswith("linux"):
         return dict(state="not_applicable")
     blockers = []
@@ -101,6 +131,17 @@ async def inspect(*, backend=None):
         blockers.append("busy_threads")
     if details["threads"].get("active_goals"):
         blockers.append("active_goals")
+    if audit and details["subscriptions"].get("receipts"):
+        try:
+            endpoint = Path(os.environ["XDG_RUNTIME_DIR"]) / "interrupt-mcp/app.sock"
+            path = Path.home() / ".local/state/interrupt-mcp/subscriptions.sqlite3"
+            keys = await asyncio.to_thread(receipt_keys, path, endpoint)
+            states = await loaded(endpoint, receipts=keys)
+            states["uninspected"] = max(0, details["subscriptions"]["receipts"] - sum(states.values()))
+            details["receipt_states"] = states
+        except Exception as exc:
+            details["receipt_states"] = {"error": type(exc).__name__}
+            blockers.append("receipt_states_unknown")
     # This snapshot can never authorize a stop. Recheck under the admission gate.
     return dict(state="blocked" if blockers else "snapshot_idle", blockers=blockers, **details)
 

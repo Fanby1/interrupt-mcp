@@ -16,7 +16,9 @@ def main():
     commands.add_parser("mcp").add_argument("--mode", choices=["local", "full"], default="local")
     commands.add_parser("session").add_argument("--codex", required=True)
     commands.add_parser("delivery")
-    commands.add_parser("preflight").add_argument("--rehearse", action="store_true")
+    inventory = commands.add_parser("preflight").add_mutually_exclusive_group()
+    inventory.add_argument("--rehearse", action="store_true")
+    inventory.add_argument("--receipts", action="store_true")
     commands.add_parser("bridge")
     commands.add_parser("provider").add_argument("--config", required=True)
     commands.add_parser("connect").add_argument("args", nargs=argparse.REMAINDER)
@@ -61,7 +63,7 @@ def main():
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
     if args.command == "preflight":
         from .preflight import inspect, rehearse
-        result = asyncio.run(rehearse() if args.rehearse else inspect())
+        result = asyncio.run(rehearse() if args.rehearse else inspect(audit=args.receipts))
         print(json.dumps(result, indent=2))
         if result["state"] == "blocked":
             raise SystemExit(2)
