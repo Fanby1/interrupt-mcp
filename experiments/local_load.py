@@ -2,6 +2,7 @@
 import asyncio
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import sys
@@ -15,13 +16,22 @@ import psutil
 from interrupt_v2.emitter import publish
 
 
+def helpers(child):
+    processes = child.children(recursive=True)
+    for proc in processes:
+        print("Local child:", proc.name(), flush=True)
+        if os.name != "nt" or not Path(proc.exe()).samefile(Path(os.environ["SystemRoot"]) / "System32/conhost.exe"):
+            raise AssertionError("unexpected Local subprocess")
+    return set(processes)
+
+
 async def measure(home):
     args = ["-I", "-m", "interrupt_v2.cli", "--home", str(home), "mcp", "--mode", "local"]
     server = StdioServerParameters(command=sys.executable, args=args, cwd=home)
     async with stdio_client(server) as streams, ClientSession(*streams) as client:
         await client.initialize()
         child, = [p for p in psutil.Process().children() if p.cmdline()[1:] == args]
-        assert not child.children()
+        consoles = helpers(child)
 
         async def call(tool, **params):
             result = await client.call_tool(tool, params)
@@ -71,8 +81,11 @@ async def measure(home):
         assert [first["event"]["payload"]["index"], second["event"]["payload"]["index"]] == [50, 51]
         empty = await call("event_wait", channel_id=channel, after=after + 2, timeout=.1)
         assert empty == {"status": "timeout", "next_after": after + 2}
-        assert not child.children()
+        consoles.update(helpers(child))
     assert not child.is_running()
+    if consoles:
+        _, alive = psutil.wait_procs(list(consoles), timeout=5)
+        assert not alive, "console outlived Local MCP"
     samples.sort()
     print(json.dumps(dict(os=platform.system(), mode="local", samples=len(samples), idle_cpu_pct=idle,
                           rss_mib=round(memory / 2**20, 2), resume_ms=round(recovery, 2),
