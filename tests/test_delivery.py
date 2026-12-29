@@ -244,3 +244,27 @@ asyncio.run(Dispatcher(Control(root),Backend()).tick())
                     self.fail("two owners")
             with owner(self.home, "delivery"):
                 pass
+
+    async def test_maintenance_is_durable_and_trumps_stale_claim(self):
+        watch = self.watch("1")
+        self.emit("a")
+        await self.dispatch.scan()
+        row, = self.store.heads()
+        state = self.store.inventory("paused")
+        self.assertFalse(state["idle"])
+        self.assertEqual(state["pending"]["deliveries"], {"queued": 1})
+        await self.dispatch.step(row)
+        self.assertEqual(self.status(watch), "queued")
+        recovered = Control(self.home)
+        self.assertEqual(recovered.inventory(), state)
+        with self.assertRaises(ValueError):
+            recovered.run_start("no", "demo", {})
+        self.assertEqual(self.watch("1"), watch)
+        recovered.inventory("draining")
+        with self.assertRaises(ValueError):
+            self.watch("another")
+        await self.dispatch.tick()
+        self.assertTrue(recovered.inventory()["idle"])
+        self.assertNotIn("prompt", recovered.listing("deliveries")["items"][0])
+        recovered.inventory("open")
+        self.watch("another")

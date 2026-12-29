@@ -49,7 +49,11 @@ if ($p.operation -eq "install") {
 } else {
     $job = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
     if ($job) {
-        if ($job.Principal.UserId -ne $user -and $job.Principal.UserId -ne [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+        $sid = $job.Principal.UserId
+        if ($sid -notmatch '^S-1-') {
+            $sid = ([System.Security.Principal.NTAccount]::new($sid)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+        }
+        if ($sid -ne [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
             throw "Task owner mismatch"
         }
         Stop-ScheduledTask -InputObject $job

@@ -64,6 +64,8 @@ class Runs:
         channel = {"publish_argv": [sys.executable, "-I", "-S", str(Path(__file__).with_name("emitter.py")),
                                     str(self.store.channels.resolve()), cid]}
         with self.store.transaction() as db:
+            if self.store.gate(db) == "paused":
+                return False
             if not db.execute("UPDATE runs SET status='launching' WHERE run_id=? AND status='pending'",
                               (run["run_id"],)).rowcount:
                 return
@@ -100,7 +102,8 @@ class Runs:
         for run in rows:
             try:
                 if run["status"] == "pending":
-                    self._start(run)
+                    if self._start(run) is False:
+                        continue
                 status, code, error = self._evidence(run)
             except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
                 status, code, error = "launch_unknown", None, type(exc).__name__

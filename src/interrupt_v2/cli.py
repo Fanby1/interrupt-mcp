@@ -10,6 +10,7 @@ from platformdirs import user_state_path
 
 def main():
     parser = argparse.ArgumentParser(prog="interrupt")
+    parser.add_argument("--home", type=Path)
     commands = parser.add_subparsers(required=True, dest="command")
     commands.add_parser("init").add_argument("--mode", choices=["local"], default="local")
     commands.add_parser("mcp").add_argument("--mode", choices=["local", "full"], default="local")
@@ -17,8 +18,19 @@ def main():
     commands.add_parser("delivery")
     commands.add_parser("bind").add_argument("thread_id")
     commands.add_parser("status").add_argument("--json", action="store_true")
+    enable = commands.add_parser("enable")
+    enable.add_argument("mode", choices=["full"])
+    enable.add_argument("--codex", required=True)
+    disable = commands.add_parser("disable")
+    disable.add_argument("mode", choices=["full"])
+    group = disable.add_mutually_exclusive_group()
+    group.add_argument("--pause", dest="operation", action="store_const", const="paused")
+    group.add_argument("--drain", dest="operation", action="store_const", const="draining")
+    commands.add_parser("maintenance").add_argument("mode", choices=["open", "draining", "paused"])
+    for table in ("runs", "watches", "deliveries"):
+        commands.add_parser(table).add_argument("action", choices=["list"])
     args = parser.parse_args()
-    home = Path(os.getenv("INTERRUPT_V2_HOME") or user_state_path("interrupt-v2", appauthor=False)).resolve()
+    home = Path(args.home or os.getenv("INTERRUPT_V2_HOME") or user_state_path("interrupt-v2", appauthor=False)).resolve()
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     if args.command == "init":
         print(json.dumps({"home": str(home), "mode": "local",
@@ -32,10 +44,23 @@ def main():
     elif args.command == "delivery":
         from .service import serve
         from .session import Backend
-        from .runs import SystemdHost
-        if not sys.platform.startswith("linux"):
-            parser.error("native supervised workers not yet validated on this platform")
-        asyncio.run(serve(home, Backend(home), SystemdHost()))
+        from .native import Native
+        asyncio.run(serve(home, Backend(home), Native(home)))
+    elif args.command == "enable":
+        from .lifecycle import install
+        print(json.dumps(asyncio.run(install(home, args.codex))))
+    elif args.command == "disable":
+        from .lifecycle import disable
+        result = asyncio.run(disable(home, args.operation))
+        print(json.dumps(result))
+        if not result["disabled"]:
+            raise SystemExit(2)
+    elif args.command == "maintenance":
+        from .rpc import call
+        print(json.dumps(asyncio.run(call(home, "delivery", "maintenance", mode=args.mode))))
+    elif args.command in ("runs", "watches", "deliveries"):
+        from .rpc import call
+        print(json.dumps(asyncio.run(call(home, "delivery", "list", table=args.command))))
     elif args.command == "bind":
         from .rpc import call
         print(json.dumps(asyncio.run(call(home, "delivery", "bind", thread_id=args.thread_id))))

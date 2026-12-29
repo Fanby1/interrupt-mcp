@@ -65,6 +65,36 @@ class Control:
             elif version != 1:
                 raise RuntimeError("unknown control database version")
 
+            db.execute("CREATE TABLE IF NOT EXISTS service_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+    @staticmethod
+    def gate(db):
+        row = db.execute("SELECT value FROM service_meta WHERE key='gate'").fetchone()
+        return row[0] if row else "open"
+
+    def inventory(self, change=None):
+        """Freeze new work and snapshot the backlog in the same writer transaction."""
+        with self.transaction(change is not None) as db:
+            if change is not None:
+                if change not in ("open", "draining", "paused"):
+                    raise ValueError("invalid maintenance mode")
+                db.execute("INSERT OR REPLACE INTO service_meta VALUES('gate',?)", (change,))
+            totals = {}
+            for table, clause in (
+                    ("runs", "status IN ('pending','launching','running','unknown','launch_unknown')"),
+                    ("watches", "status='waiting'"),
+                    ("deliveries", "status IN " + OPEN)):
+                totals[table] = dict(db.execute(
+                    f"SELECT status,count(*) FROM {table} WHERE {clause} GROUP BY status"))
+            return {"gate": self.gate(db), "pending": totals, "idle": not any(totals.values())}
+
+    def listing(self, table, limit=100):
+        if table not in ("runs", "watches", "deliveries") or not 1 <= limit <= 100:
+            raise ValueError("invalid inventory query")
+        with self.transaction(False) as db:
+            return {"items": [{k: row[k] for k in row.keys() if k not in ("spec", "prompt")}
+                              for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid DESC LIMIT ?", (limit,))]}
+
     @contextmanager
     def transaction(self, write=True):
         with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
@@ -93,6 +123,8 @@ class Control:
                 if row["fingerprint"] != fingerprint:
                     raise ValueError("request_id conflict")
                 return json.loads(row["response"])
+            if method in ("start", "watch") and self.gate(db) != "open":
+                raise ValueError("service is under maintenance")
             response = create(db)
             db.execute("INSERT INTO requests VALUES(?,?,?,?)", (method, key, fingerprint, encode(response)))
             return response
@@ -194,6 +226,8 @@ class Control:
     def move(self, item, status, *, reason=None, delay=0, mode=None, turn=None, expected=None):
         key = item["delivery_id"]
         with self.transaction() as db:
+            if status == "submitting" and self.gate(db) == "paused":
+                return False
             changed = db.execute("""UPDATE deliveries SET status=?,last_error=?,due=?,
                 failures=?,mode=coalesce(?,mode),expected_turn=CASE WHEN ?='submitting' THEN ? ELSE expected_turn END,turn_id=coalesce(?,turn_id)
                 WHERE delivery_id=? AND status=?""",

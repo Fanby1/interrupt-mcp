@@ -5,7 +5,7 @@ import os
 
 @contextmanager
 def owner(home, service):
-    if service not in ("delivery", "session"):
+    if service not in ("delivery", "session", "installer"):
         raise ValueError("invalid service")
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     if os.name == "posix":

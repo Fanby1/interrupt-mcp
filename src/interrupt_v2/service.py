@@ -20,9 +20,17 @@ class Delivery:
     async def handle(self, method, params):
         if method == "health":
             return {"state": "ready" if self.ready else "recovering",
-                    "degraded": self.dispatch.degraded, "actions": ["notify"]}
+                    "degraded": self.dispatch.degraded, "actions": ["notify"],
+                    **await asyncio.to_thread(self.store.inventory)}
         if not self.ready:
             raise ValueError("recovering")
+        if method == "maintenance":
+            result = await asyncio.to_thread(self.store.inventory, params["mode"])
+            self.dispatch.changed()
+            self.launch.set()
+            return result
+        if method == "list":
+            return await asyncio.to_thread(self.store.listing, **params)
         if method == "bind":
             identity = await self.dispatch.backend.verify(params["thread_id"])
             return await asyncio.to_thread(self.store.bind, *identity)
