@@ -39,3 +39,4 @@ jobs:
           binary, = pathlib.Path("lab-tools").glob("**/vendor/*/bin/" + name)
           os.environ["LAB_CODEX"] = str(binary.resolve())
           subprocess.run([sys.executable, "experiments/probe.py"], check=True)
+          subprocess.run([sys.executable, "experiments/session_probe.py"], check=True)

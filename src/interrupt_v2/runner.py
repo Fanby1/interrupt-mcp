@@ -13,7 +13,7 @@ from .local import spawn
 
 def save(path, data):
     tmp = path.with_suffix("." + uuid.uuid4().hex)
-    with tmp.open("x", encoding="utf8") as file:
+    with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf8") as file:
         json.dump(data, file, allow_nan=False)
         file.flush()
         os.fsync(file.fileno())
