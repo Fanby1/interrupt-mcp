@@ -11,21 +11,23 @@ from unittest.mock import patch
 
 from interrupt_v2 import gateway
 from interrupt_v2.runner import save
-from provider_probe import pair, session
+from provider_probe import pair, session, create, publish, rpc
 from approval_probe import respond
 
 
 @asynccontextmanager
-async def seeded_session(home, binary, workspace, methods):
+async def seeded_session(home, binary, workspace, methods, *, pending=False):
     async with await asyncio.start_server(respond, "127.0.0.1", 0) as server:
         url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
         args = ["-c", 'model_provider="fixture"', "-c", 'model="gpt-5.4"', "-c",
                 'model_providers.fixture={name="fixture",wire_api="responses",base_url="' + url + '"}']
-        with patch("interrupt_v2.provider.prepare", return_value=(args, {}, None)):
+        profile = dict(id="fixture", url=url, generation="test") if pending else None
+        with patch("interrupt_v2.provider.prepare", return_value=(args, {}, profile)):
             async with pair(home, binary) as info:
                 async with session.connection(info) as client, asyncio.timeout(25):
                     start = await client.request("thread/start", cwd=str(workspace), sandbox="read-only",
-                                                 approvalPolicy="never", ephemeral=False)
+                                                 approvalPolicy="on-request" if pending else "never",
+                                                 ephemeral=False)
                     thread = start["thread"]["id"]
                     await client.request("turn/start", threadId=thread, input=[dict(type="text", text="warmup")])
                     while True:
@@ -33,29 +35,97 @@ async def seeded_session(home, binary, workspace, methods):
                         if msg.get("method") == "turn/completed":
                             assert msg["params"]["turn"]["status"] == "completed"
                             break
-                with observe_responses(methods, thread):
-                    yield thread
+                async with background_turn(home, workspace, info, thread, pending, methods) as turn:
+                    with observe_responses(methods, thread, turn):
+                        yield thread
 
 
-def observe_responses(methods, thread):
+@asynccontextmanager
+async def background_turn(home, workspace, info, thread, pending, methods):
+    if not pending:
+        yield None
+        return
+    target = await rpc.call(home, "delivery", "bind", thread_id=thread)
+    channel = create(home / "channels")["channel_id"]
+    watch = await rpc.call(home, "delivery", "watch_once", channel_id=channel,
+                           request_id="test", target=target, after=0, name="test")
+    marker = workspace / "approval-marker"
+
+    async def status():
+        return await rpc.call(home, "delivery", "watch_get", **watch)
+
+    publish(home / "channels", channel, "test", "one", {})
+    async with asyncio.timeout(25):
+        while not (state := await status()).get("action_required"):
+            assert state["status"] in ("waiting", "queued", "submitting", "tracking")
+            await asyncio.sleep(.25)
+    turn = state["turn_id"]
+    assert turn and state["action_required"] == "waiting_on_approval" and not marker.exists()
+    print("Background turn is waiting for approval", flush=True)
+    try:
+        yield turn
+        if "terminal_started" in methods:
+            async with asyncio.timeout(15):
+                while (await status())["status"] == "tracking":
+                    await asyncio.sleep(.25)
+    finally:
+        # The GUI has exited. Cancel only this disposable turn, never answer on its behalf.
+        async with asyncio.timeout(20), session.connection(info) as client:
+            current = await status()
+            assert current["turn_id"] == turn
+            if current["status"] == "tracking":
+                await client.request("turn/interrupt", threadId=thread, turnId=turn)
+            while (final := await status())["status"] == "tracking":
+                await asyncio.sleep(.25)
+            history = await client.request("thread/read", threadId=thread, includeTurns=True)
+            first, last = history["thread"]["turns"]
+            assert first["status"] == "completed" and last["id"] == turn
+            assert last["status"] == "interrupted" and not marker.exists()
+            assert final["status"] == "turn_failed" and not final.get("action_required")
+            print("Verified interrupted test turn and absent marker", flush=True)
+
+
+def observe_responses(methods, thread, turn):
     original = gateway.relay
 
     async def observe(front, back, owners):
+        terminal = "terminal_started" in methods
+        if terminal:
+            if "terminal_connected" in methods:
+                methods.add("ambiguous_connection")
+            methods.add("terminal_connected")
         pending = {}
+        approvals = set()
 
         class Trace:
             async def __aiter__(self):
                 async for raw in front:
                     msg = json.loads(raw)
+                    if terminal and "result" in msg and msg.get("id") in approvals:
+                        if msg["result"].get("decision") == "cancel":
+                            methods.add("terminal_cancel")
                     if "method" in msg and "id" in msg:
                         pending[msg["id"]] = msg["method"]
+                        if terminal and msg["method"] == "turn/interrupt":
+                            params = msg["params"]
+                            if params["threadId"] == thread and params["turnId"] == turn:
+                                methods.add("terminal_interrupt")
                     yield raw
 
             async def send(self, raw):
                 await front.send(raw)
                 msg = json.loads(raw)
+                if turn and msg.get("method") == "item/commandExecution/requestApproval":
+                    params = msg["params"]
+                    if params["threadId"] == thread and params["turnId"] == turn:
+                        approvals.add(msg["id"])
+                        methods.add("terminal_approval_forwarded" if terminal else "background_approval_forwarded")
                 if "result" in msg and msg.get("id") in pending:
                     method = pending.pop(msg["id"])
+                    if terminal:
+                        if method == "thread/resume" and msg["result"]["thread"]["id"] == thread:
+                            methods.add("terminal_resumed")
+                        return
                     if method == "thread/list" and any(t["id"] == thread for t in msg["result"]["data"]):
                         methods.add("seeded_thread_visible")
                     if method == "thread/read" and msg["result"]["thread"]["id"] == thread:
@@ -64,12 +134,30 @@ def observe_responses(methods, thread):
                         methods.add("seeded_thread_resumed")
                     methods.add(method)
 
-        await original(Trace(), back, owners)
+        try:
+            await original(Trace(), back, owners)
+        finally:
+            if not terminal:
+                methods.add("gui_disconnected")
 
     return patch.object(gateway, "relay", observe)
 
 
-async def probe(root, extension):
+async def terminal_handoff(home, thread, methods, proc):
+    from unattended_probe import decline_terminal
+    assert "seeded_thread_visible" in methods and "seeded_thread_resumed" not in methods
+    assert proc.returncode is None
+    methods.add("terminal_started")
+    async with asyncio.timeout(25):
+        await decline_terminal(home, thread)
+    assert proc.returncode is None and "gui_disconnected" not in methods
+    assert "background_approval_forwarded" not in methods
+    assert "terminal_resumed" in methods and "ambiguous_connection" not in methods
+    assert "terminal_approval_forwarded" in methods
+    assert {"terminal_interrupt", "terminal_cancel"} & methods, sorted(methods)
+
+
+async def probe(root, extension, pending, handoff):
     home = root / "profile"
     home.mkdir(mode=0o700)
     data = root / "data"
@@ -110,7 +198,7 @@ exports.run = async () => {
            if key in os.environ}
     env.update(HOME=str(root), CODEX_HOME=str(home / "codex"), INTERRUPT_V2_HOME=str(home))
     methods = set()
-    async with seeded_session(home, os.environ["LAB_CODEX"], workspace, methods):
+    async with seeded_session(home, os.environ["LAB_CODEX"], workspace, methods, pending=pending) as thread:
         proc = await asyncio.create_subprocess_exec(
             "code", "--wait", "--disable-gpu", "--disable-workspace-trust",
             "--user-data-dir", str(data), "--extensions-dir", str(extensions),
@@ -118,6 +206,10 @@ exports.run = async () => {
             str(workspace), cwd=workspace, env=env, start_new_session=True)
         try:
             async with asyncio.timeout(55):
+                if handoff:
+                    while "seeded_thread_visible" not in methods and proc.returncode is None:
+                        await asyncio.sleep(.1)
+                    await terminal_handoff(home, thread, methods, proc)
                 result = await proc.wait()
         finally:
             if proc.returncode is None:
@@ -130,6 +222,11 @@ exports.run = async () => {
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--pending-approval", action="store_true")
+    parser.add_argument("--terminal-handoff", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir=Path.home()) as folder:
         extension, = (Path.home() / ".vscode/extensions").glob("openai.chatgpt-*-linux-x64")
-        asyncio.run(probe(Path(folder), extension))
+        asyncio.run(probe(Path(folder), extension, args.pending_approval or args.terminal_handoff, args.terminal_handoff))

@@ -150,3 +150,17 @@ Linux 实机另用第三方配置和隔离安装目录生成计划、复查、�
 安装候选包后执行 `python experiments/registration.py`。临时用户目录中运行仓库的 v1 脚本与已安装的 v2 Full MCP，逐次启动真实 stdio 子进程并读取工具列表。检查 5 → 8 → 5、重复执行、拒绝覆盖已变更的注册、保留其他表的修改、CRLF 和行内表。实机配置另在私有临时副本上验证替换并逐字节还原，未运行副本中的其他命令。
 
 实验模块仅处理已离线且独占的普通文件，原子替换后权限为 0600。日志只保存路径和两组命令参数。外部编辑器仍可在最终检查和替换之间写入，须先退出。实验未接入正式 CLI，不停止旧服务，不处理在途任务或客户端重连。工具枚举不证明后台投递和审批可用。
+
+## Linux 图形客户端在线时的待审批投递
+
+在上述两个 Xvfb 环境分别运行以下命令。使用测试环境中的 pexpect、回环模型和临时 profile。VS Code 需要前述 LAB_CODEX。
+
+```sh
+xvfb-run -a python experiments/desktop_probe.py --pending-approval --require-resume
+xvfb-run -a python experiments/desktop_probe.py --terminal-handoff
+xvfb-run -a python experiments/vscode_probe.py --terminal-handoff
+```
+
+先完成一个测试回合，关闭创建连接，登记一次性订阅并发布事件。Delivery 进入 waiting_on_approval 后启动图形客户端。第一项严格检查要求 Desktop 成功接回并收到对应线程和回合的审批请求。本机实验中 Desktop 可以读取元数据，25 秒内未满足此条件，命令超时退出。单独使用 --pending-approval 仅检查可见性。没有终端接手时，清理阶段显式中断临时回合。
+
+后两项在 Linux 本机均通过。实验保持原图形连接在线，确认原连接尚未接回线程，再启动真实终端接回。终端显示测试命令，按 Esc 取消。核对转发的审批、取消响应、Delivery 最终状态和历史中的两个回合。要求末轮 ID 等于后台投递回合 ID，状态为 interrupted，待审批标志消失，测试标记文件不存在。终端取消须在清理之前生效。此实验不允许第二个客户端抢占已被持有的线程。它无法验证图形界面创建回合或处理审批，不能解除正式切换限制。

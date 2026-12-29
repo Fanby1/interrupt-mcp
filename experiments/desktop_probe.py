@@ -6,10 +6,11 @@ import signal
 import sys
 import tempfile
 
-from vscode_probe import seeded_session
+from vscode_probe import seeded_session, terminal_handoff
+from interrupt_v2.runner import save
 
 
-async def probe(root, require_resume):
+async def probe(root, require_resume, pending, handoff):
     home = root / "profile"
     home.mkdir(mode=0o700)
     runtime = root / "runtime"
@@ -34,13 +35,16 @@ exit 2
            if key in os.environ}
     env.update(HOME=str(root), CODEX_HOME=str(home / "codex"), CODEX_CLI_PATH=str(wrapper),
                XDG_RUNTIME_DIR=str(runtime))
+    save(home / "services.json", {"codex": binary})
     methods = set()
     workspace = root / "empty"
     workspace.mkdir()
     required = {"seeded_thread_read", "seeded_thread_visible", "initialize", "thread/list", "account/read"}
     if require_resume:
         required.add("seeded_thread_resumed")
-    async with seeded_session(home, binary, workspace, methods) as thread:
+        if pending:
+            required.add("background_approval_forwarded")
+    async with seeded_session(home, binary, workspace, methods, pending=pending) as thread:
         proc = await asyncio.create_subprocess_exec(
             "/usr/lib/chatgpt/ChatGPT", "--disable-gpu", "--user-data-dir=" + str(root / "data"),
             "codex://threads/" + thread,
@@ -51,6 +55,8 @@ exit 2
                 while proc.returncode is None:
                     if required <= methods:
                         print("PASS: isolated Desktop read seeded thread metadata without Desktop IPC")
+                        if handoff:
+                            await terminal_handoff(home, thread, methods, proc)
                         return
                     await asyncio.sleep(.25)
                 raise RuntimeError("Desktop exited")
@@ -68,7 +74,11 @@ exit 2
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--require-resume", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--require-resume", action="store_true")
+    mode.add_argument("--terminal-handoff", action="store_true")
+    parser.add_argument("--pending-approval", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir=Path.home()) as folder:
-        asyncio.run(probe(Path(folder), args.require_resume))
+        asyncio.run(probe(Path(folder), args.require_resume, args.pending_approval or args.terminal_handoff,
+                          args.terminal_handoff))
