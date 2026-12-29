@@ -10,7 +10,6 @@ import sqlite3
 import subprocess
 import sys
 
-from websockets.asyncio.client import unix_connect
 
 from .session import Client
 
@@ -50,6 +49,7 @@ def scopes():
 
 
 async def loaded(path):
+    from websockets.asyncio.client import unix_connect
     async with asyncio.timeout(15), unix_connect(str(path), max_size=32 * 1024 * 1024) as ws:
         client = Client(ws)
         await client.request("initialize", clientInfo=dict(name="interrupt_inventory", version="2"),

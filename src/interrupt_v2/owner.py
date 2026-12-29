@@ -13,7 +13,7 @@ def owner(home, service):
         if metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
             raise PermissionError("Full requires a private profile directory (0700)")
     with (home / (service + ".lock")).open("a+b") as handle:
-        if not handle.tell():
+        if os.name != "nt" and not handle.tell():
             handle.write(b"0")
             handle.flush()
         handle.seek(0)
@@ -26,4 +26,29 @@ def owner(home, service):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise RuntimeError(f"{service} lock unavailable") from exc
+        yield
+
+
+@contextmanager
+def client_access(home):
+    """Allow concurrent interactive clients, exclude the installer until disconnect."""
+    with (home / "installer.lock").open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                import pywintypes
+                import win32file
+                # Same byte as the installer's exclusive CRT lock, shared mode.
+                try:
+                    win32file.LockFileEx(msvcrt.get_osfhandle(handle.fileno()),
+                                         1, 0, 1, 0, pywintypes.OVERLAPPED())
+                except pywintypes.error as exc:
+                    raise OSError("shared lock unavailable") from exc
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("installer active, reconnect after maintenance") from exc
+        if (home / "switch.json").exists():
+            raise RuntimeError("unfinished switch: run recover")
         yield

@@ -3,6 +3,9 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import sys
+import os
+import sysconfig
+from pathlib import Path
 
 
 class Client:
@@ -31,9 +34,13 @@ class Client:
 
 
 @asynccontextmanager
-async def bridge(home):
+async def bridge(home, ide=False):
+    cmd = [sys.executable, "-I", "-m", "interrupt_v2.cli", "--home", str(home), "bridge"]
+    if ide:
+        binary = Path(sysconfig.get_path("scripts")) / ("interrupt-codex.exe" if os.name == "nt" else "interrupt-codex")
+        cmd = [str(binary), "app-server", "--analytics-default-enabled"]
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-I", "-m", "interrupt_v2.cli", "--home", str(home), "bridge",
+        *cmd, env=dict(os.environ, INTERRUPT_V2_HOME=str(home)),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=32 * 1024 * 1024)
     try:
         client = Client(proc)
@@ -65,7 +72,13 @@ async def probe(home):
             return result.get("structuredContent") or json.loads(result["content"][0]["text"])
 
         run = await tool(first, "run_start", job="demo", params={"receipt": 82}, request_id="bridge")
-        async with bridge(home) as second:
+        async with bridge(home, ide=True) as second:
+            from interrupt_v2.owner import owner
+            try:
+                with owner(home, "installer"):
+                    raise AssertionError("installer entered with active clients")
+            except RuntimeError as exc:
+                assert "lock unavailable" in str(exc)
             assert thread in (await second.call("thread/loaded/list"))["data"]
             event = await tool(second, "event_wait", channel_id=run["channel_id"], timeout=20)
             assert event["event"]["payload"] == {"receipt": 82}

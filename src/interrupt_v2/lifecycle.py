@@ -101,11 +101,23 @@ async def check_threads(home):
                 raise
             info = await call(home, "session", "maintenance_inspect")
         async with connection(info) as client:
-            page = await client.request("thread/loaded/list")
-            if page.get("nextCursor"):
-                raise ValueError("more threads require inspection")
-            for thread_id in page["data"]:
-                thread = (await client.request("thread/read", threadId=thread_id,
-                                               includeTurns=False))["thread"]
-                if thread["status"]["type"] not in ("idle", "notLoaded"):
-                    raise ValueError("active thread: " + thread_id)
+            await inspect_threads(client)
+
+
+async def inspect_threads(client):
+    seen = set()
+    params = {}
+    while True:
+        page = await client.request("thread/loaded/list", **params)
+        for thread_id in page["data"]:
+            thread = (await client.request("thread/read", threadId=thread_id,
+                                           includeTurns=False))["thread"]
+            if thread["status"]["type"] not in ("idle", "notLoaded"):
+                raise ValueError("active thread: " + thread_id)
+        cursor = page.get("nextCursor")
+        if not cursor:
+            return
+        if cursor in seen:
+            raise ValueError("repeated thread cursor")
+        seen.add(cursor)
+        params = {"cursor": cursor}

@@ -9,11 +9,17 @@ import threading
 from websockets.asyncio.client import connect
 
 from .rpc import call
+from .owner import client_access
 
 LIMIT = 32 * 1024 * 1024
 
 
 def launch(home, args):
+    with client_access(home):
+        return _launch(home, args)
+
+
+def _launch(home, args):
     """Run the native TUI without putting its bearer token on the command line."""
     info = asyncio.run(call(home, "session", "connect"))
     state = json.loads((home / "services.json").read_text(encoding="utf8"))
@@ -46,6 +52,11 @@ def pump_input(loop, queue):
 
 
 async def bridge(home):
+    with client_access(home):
+        await _bridge(home)
+
+
+async def _bridge(home):
     info = await call(home, "session", "connect")
     async with connect(info["url"], proxy=None, max_size=LIMIT, close_timeout=2,
                        additional_headers={"Authorization": "Bearer " + info["token"]}) as ws:
@@ -79,3 +90,21 @@ async def bridge(home):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def adapter():
+    """Experimental IDE entry point. Never fall back to a separate writer."""
+    from pathlib import Path
+    home = Path(os.environ.get("INTERRUPT_V2_HOME", ""))
+    if not home.is_absolute():
+        sys.exit("set INTERRUPT_V2_HOME to an absolute isolated profile path")
+    args = sys.argv[1:]
+    if args in (["app-server"], ["app-server", "--analytics-default-enabled"]):
+        asyncio.run(bridge(home.resolve()))
+    elif args in (["--version"], ["-V"]):
+        binary = json.loads((home / "services.json").read_text(encoding="utf8"))["codex"]
+        if Path(binary).samefile(sys.argv[0]):
+            sys.exit("recursive Codex adapter")
+        return subprocess.call([binary, *args])
+    else:
+        sys.exit("unsupported IDE launch arguments")
