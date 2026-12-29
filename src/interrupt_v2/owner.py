@@ -28,6 +28,8 @@ def owner(home, service, *, recovering_routes=False):
             raise RuntimeError(f"{service} lock unavailable") from exc
         if service == "installer" and not recovering_routes and (home / "offline.json").exists():
             raise RuntimeError("unfinished offline route transaction")
+        if service == "installer" and not recovering_routes and (home / "active-route.json").exists():
+            raise RuntimeError("active default route: return to legacy before replacing the candidate")
         yield
 
 

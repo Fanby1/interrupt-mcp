@@ -1,5 +1,8 @@
 """Local Linux integration using real v1 scripts with isolated unit names."""
 import asyncio
+from contextlib import redirect_stdout
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -9,7 +12,13 @@ from unittest.mock import patch
 import uuid
 
 import offline_routes as lab
-from interrupt_v2 import cutover
+from interrupt_v2 import cli, cutover
+
+
+def invoke(home, *args):
+    with patch.object(sys, "argv", ["interrupt", "--home", str(home), "cutover", *args]), redirect_stdout(io.StringIO()) as out:
+        cli.main()
+        return json.loads(out.getvalue())
 
 
 async def exercise(root):
@@ -31,15 +40,24 @@ async def exercise(root):
     runtime.mkdir(parents=True)
     for name in ("app.sock", "app.sock.backend", "app.sock.admission.lock"):
         (runtime / name).symlink_to(root / name)
-    # Map only read-only discovery calls. Never start, stop or enumerate the
-    # normal user's interrupt units in the temporary discovery environment.
+    # Keep all service actions in the disposable namespace, including recovery.
+    allowed = {path.name for path in lab.paths(root)}
+    legacy_config = root / ".codex/config.toml"
+    original_config = legacy_config.read_bytes()
+    script = Path(__file__).resolve().parents[1] / "interrupt.py"
+    alias = root / "interrupt.py"
+    alias.symlink_to(script)
+    legacy_config.write_bytes(original_config.replace(bytes(script), bytes(alias)))
     run = subprocess.run
     user_env = dict(os.environ)
 
     def show(argv, **kwargs):
         if argv[:2] == ["systemctl", "--user"]:
-            assert argv[2] in ("show", "list-units")
-            argv = [arg.replace("interrupt-mcp-", prefix) for arg in argv]
+            if argv[2] in ("show", "list-units"):
+                argv = [arg.replace("interrupt-mcp-", prefix) for arg in argv]
+            elif argv[2:] != ["daemon-reload"] and not (
+                    len(argv) == 4 and argv[2] in ("start", "stop") and argv[3] in allowed):
+                raise RuntimeError("refusing non-fixture unit action")
             kwargs["env"] = user_env
         return run(argv, **kwargs)
 
@@ -58,6 +76,27 @@ async def exercise(root):
         report = await cutover.assess(home, "rehearse")
         assert report["state"] == "rehearsed_idle" and report["freeze_attempted"], report
         assert report["identity_source"] == "provider_profile" and report["plan_matches"]
+        assert (await cutover.assess(home, "apply"))["blockers"] == ["close_clients_first"]
+        # A connected idle client is enough to make the cutover unsafe.
+        from websockets.asyncio.client import unix_connect
+        async with unix_connect(str(root / "app.sock")):
+            busy = await cutover.assess(home, "apply", clients_closed=True)
+            assert busy["blockers"] == ["legacy_connected"], busy
+        applied = await asyncio.to_thread(invoke, home, "apply", "--clients-closed")
+        assert applied["state"] == "active", applied
+        assert len(await lab.probe(root, legacy_config)) == 8
+        assert (await lab.call(home, "delivery", "health"))["gate"] == "open"
+        assert (await cutover.assess(home, "recover", clients_closed=True))["state"] == "no_transaction"
+        await lab.call(home, "delivery", "maintenance", mode="paused")
+        review = await asyncio.to_thread(invoke, home, "review")
+        assert review["state"] == "review_required", review
+        stale = await cutover.assess(home, "return", clients_closed=True, review="stale")
+        assert stale["blockers"] == ["review_changed"]
+        returned = await asyncio.to_thread(invoke, home, "return", "--clients-closed", "--review", review["review"])
+        assert returned["state"] == "restored", returned
+        assert legacy_config.read_bytes() == original_config.replace(bytes(script), bytes(alias))
+        print("PASS: guarded apply, review and explicit return on disposable services", flush=True)
+    legacy_config.write_bytes(original_config)
     await lab.verify_legacy(root)
     print("PASS: locked plan matched real isolated services and released public v1 route", flush=True)
 

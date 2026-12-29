@@ -146,14 +146,19 @@ async def inspect(*, backend=None, audit=False):
     return dict(state="blocked" if blockers else "snapshot_idle", blockers=blockers, **details)
 
 
-@contextmanager
-def freeze():
-    """Nonblocking rehearsal barrier. Never alter registrations or restart v1."""
+def lock_paths():
     runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "interrupt-mcp"
     state = Path.home() / ".local/state/interrupt-mcp"
     update = Path.home() / ".local/lib/interrupt-mcp/update.lock"
-    with admission(update, runtime / "app.sock.admission.lock", state):
-        backend = runtime / "app.sock.backend"
+    return update, runtime / "app.sock.admission.lock", state
+
+
+@contextmanager
+def freeze():
+    """Exclude legacy update, registration and traffic, then recheck privately."""
+    locks = lock_paths()
+    with admission(*locks):
+        backend = locks[1].with_name("app.sock.backend")
         if not backend.is_socket():
             raise RuntimeError("missing private backend")
         yield backend

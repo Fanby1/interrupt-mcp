@@ -1,4 +1,4 @@
-"""Linux route transaction for an offline rehearsal. Forward-only after activation."""
+"""Linux offline route transaction. Forward-only after activation."""
 import asyncio
 from contextlib import closing
 import json
@@ -117,7 +117,7 @@ async def barrier(home, *, committed=False):
     return dict(identity, account=account)
 
 
-def prepare(home, legacy, launcher, units, identity):
+def prepare(home, legacy, launcher, units, identity, backend):
     # The launcher can be referenced by ExecStartPre. Keep the original target intact.
     old = os.readlink(launcher)
     wrapper = home / ("candidate-terminal-" + uuid.uuid4().hex)
@@ -130,7 +130,8 @@ def prepare(home, legacy, launcher, units, identity):
         stream.flush()
         os.fsync(stream.fileno())
 
-    tx = dict(id=uuid.uuid4().hex, phase="preparing", terminal=describe(launcher), old=old, wrapper=describe(wrapper),
+    tx = dict(id=uuid.uuid4().hex, phase="preparing", legacy_backend=backend,
+              terminal=describe(launcher), old=old, wrapper=describe(wrapper),
               script=describe(Path(legacy["script"]["path"])), identity=identity,
               units=[inspect_unit(path) for path in units],
               registration=registration.plan(home, legacy, identity["python"]))
@@ -153,7 +154,7 @@ def stop(tx, checkpoint):
             raise ValueError("old unit still available")
 
 
-def restore(home, tx, checkpoint):
+async def restore(home, tx, checkpoint):
     systemctl("daemon-reload")
     validate(tx)
     terminal(tx, rollback=True)
@@ -167,6 +168,21 @@ def restore(home, tx, checkpoint):
             systemctl("start", path.name)
         if inspect_unit(path) != item:
             raise ValueError("unit not restored")
+    if tx.get("legacy_backend"):
+        # The public socket is still gated. Confirm protocol readiness through
+        # the old private socket before clearing the durable recovery record.
+        backend = Path(tx["legacy_backend"])
+        async with asyncio.timeout(35):
+            while True:
+                try:
+                    if backend.with_name("app.sock").is_socket():
+                        await preflight.loaded(backend)
+                        break
+                except OSError:
+                    pass
+                await asyncio.sleep(.2)
+        if any(inspect_unit(Path(item["file"]["path"])) != item for item in tx["units"]):
+            raise ValueError("unit changed during recovery")
     checkpoint("units-restored")
     if tx["phase"] == "returning":
         (home / "active-route.json").unlink(missing_ok=True)
@@ -184,27 +200,35 @@ async def rehearse(home, legacy, launcher, units, locks, checkpoint, *, activate
         inventory = preflight.registry(database)
         if inventory.get("pending") or inventory.get("receipts"):
             raise ValueError("legacy work outstanding")
-        if any((home / name).exists() for name in ("switch.json", "offline.json", "active-route.json")):
-            raise ValueError("unfinished transaction")
-        identity = await barrier(home)
-        tx = prepare(home, legacy, launcher, units, identity)
-        try:
-            stop(tx, checkpoint)
-            validate(tx)
-            registration.edit(tx["registration"])
-            checkpoint("mcp")
-            terminal(tx)
-            checkpoint("terminal")
-            if await barrier(home) != identity:
-                raise ValueError("candidate changed")
-            if activate:
-                verify_new_routes(tx)
-                save(home / "offline.json", dict(tx, phase="committed"))
-                checkpoint("committed")
-        finally:
-            # Even a failed directory fsync may have published the commit.
-            durable = json.loads(registration.read(home / "offline.json"))
-            await recover_locked(home, durable, checkpoint)
+        await change_locked(home, legacy, launcher, units, checkpoint, activate=activate)
+
+
+async def change_locked(home, legacy, launcher, units, checkpoint, *, activate, expected=None):
+    """Requires the installer, old registry, update and admission locks."""
+    if any((home / name).exists() for name in ("switch.json", "offline.json", "active-route.json")):
+        raise ValueError("unfinished transaction")
+    identity = await barrier(home)
+    if expected is not None and identity != expected:
+        raise ValueError("planned candidate changed")
+    backend = str(preflight.lock_paths()[1].with_name("app.sock.backend")) if expected is not None else None
+    tx = prepare(home, legacy, launcher, units, identity, backend)
+    try:
+        stop(tx, checkpoint)
+        validate(tx)
+        registration.edit(tx["registration"])
+        checkpoint("mcp")
+        terminal(tx)
+        checkpoint("terminal")
+        if await barrier(home) != identity:
+            raise ValueError("candidate changed")
+        if activate:
+            verify_new_routes(tx)
+            save(home / "offline.json", dict(tx, phase="committed"))
+            checkpoint("committed")
+    finally:
+        # Even a failed directory fsync may have published the commit.
+        durable = json.loads(registration.read(home / "offline.json"))
+        await recover_locked(home, durable, checkpoint)
 
 
 def verify_new_routes(tx):
@@ -237,7 +261,7 @@ async def recover_locked(home, tx, checkpoint):
                     if tx["phase"] == "returning" else await barrier(home))
         if identity != tx["identity"]:
             raise ValueError("candidate changed")
-        restore(home, tx, checkpoint)
+        await restore(home, tx, checkpoint)
     else:
         raise ValueError("unknown route transaction phase")
 
@@ -275,10 +299,14 @@ async def verify_review(home, reviewed):
     return identity
 
 
-async def return_to_legacy(home, locks, reviewed, checkpoint=lambda phase: None):
+async def return_to_legacy(home, locks, reviewed, checkpoint=lambda phase: None, *, transaction=None):
     """Separate operator decision after activation. Never invoked by forward recovery."""
-    with owner(home, "installer"), preflight.admission(*locks) as database:
+    with owner(home, "installer", recovering_routes=True), preflight.admission(*locks) as database:
+        if (home / "offline.json").exists():
+            raise ValueError("unfinished transaction")
         tx = json.loads(registration.read(home / "active-route.json"))
+        if transaction is not None and transaction != tx["id"]:
+            raise ValueError("activation changed")
         if tx["phase"] != "committed" or (home / "switch.json").exists():
             raise ValueError("unexpected route state")
         inventory = preflight.registry(database)

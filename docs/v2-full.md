@@ -172,3 +172,35 @@ prepare 在候选目录保存 cutover-plan.json。记录已识别的旧 MCP 命�
 准备好计划后，在维护窗口运行 `interrupt --home PROFILE cutover rehearse`。先检查原计划、候选服务身份和接收状态、客户端验证记录、旧任务与回执，同时确认 MCP 注册格式、终端软链接和 systemd 单元能按原样恢复。任一条件不满足时退出码为 2，freeze_attempted 为 false，旧入口不冻结。
 
 演练全程持有候选安装锁。只有初检通过时才额外获取旧更新锁、路由锁、工作登记目录锁和订阅库空写事务，重新读取服务与配置并从私有后端复查线程。在此期间旧客户端可能收到短暂维护错误。结果为 rehearsed_idle 时各锁已释放，旧系统继续正常接收工作。此命令不会启动切换、改写入口或自动关闭客户端。它不能替代正式切换时的锁内复查。
+
+### Linux 终端入口切换与恢复
+
+仅适用于已通过本机验收、只使用默认终端入口的 v1 安装。使用固定版本的独立 v2 管理环境。当前使用旧 Desktop 或 VS Code 共享适配器的安装会被拦截。切换不迁移旧线程、任务、订阅和历史。使用新版时从新线程开始。保留旧程序、服务文件、数据和所有候选目录。
+
+先执行 prepare、check 和 rehearse。安排维护窗口，退出连接旧服务或候选服务的客户端、MCP 进程和可能改写配置的编辑器，暂停外部启动脚本。--clients-closed 表示操作者已核实这一点。程序会检查已知套接字和 Python MCP 命令行，无法发现全部自定义客户端，也无法阻止外部程序绕过锁重新启动。存在阻塞项时不要执行切换。
+
+```sh
+interrupt --home PROFILE cutover apply --clients-closed
+```
+
+命令重新盘点并持锁复查。只有匹配已保存的切换计划、终端证据有效、服务身份正常且无未决工作时才停用旧服务和定时器、替换 MCP 注册与终端软链接。返回 active 后，原 interrupt-server 启动器仅支持 connect 和 connect THREAD_ID，线程 ID 必须属于新版。后续维护使用独立的 interrupt 命令。active-route.json 存在时固定当前服务版本和提供商，直接换版、禁用和重新选择提供商会被拒绝。
+
+如果管理器中断，在同一用户、环境和 PROFILE 下保持客户端关闭，执行以下命令。它只处理 offline.json，v2 包换版使用单独的 recover 命令。
+
+```sh
+interrupt --home PROFILE cutover recover --clients-closed
+```
+
+提交前恢复旧入口，提交后继续启用新版。明确回退过程中断时继续回退。身份、文件或待办发生变化时保留日志，先排查冲突。不要手动删除日志、恢复数据库快照或重放请求。
+
+**显式回退**需要停止新工作并等待已提交工作结束。仍有未决结果时先核对投递及审批，在维护窗口关闭全部客户端，确保候选未加载线程。按顺序执行前四条命令，检查 review 返回的全部任务、订阅和投递清单以及外部效果。只有明确接受回退时才将本次 review 字段的值代入最后一条命令。
+
+```sh
+interrupt --home PROFILE maintenance draining
+interrupt --home PROFILE status
+interrupt --home PROFILE maintenance paused
+interrupt --home PROFILE cutover review
+interrupt --home PROFILE cutover return --clients-closed --review REVIEW_ID
+```
+
+清单、切换批次或身份变化会阻止回退。返回 restored 后旧入口重新可用，候选保留暂停状态与所有数据。用户会话运行时目录、原服务文件、锁和旧依赖必须保持可用。机器重启、注销或人工修改服务后的恢复尚未验证。

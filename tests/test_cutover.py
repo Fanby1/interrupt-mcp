@@ -129,3 +129,47 @@ class CutoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("route_not_reversible", result["blockers"])
         self.assertFalse(result["freeze_attempted"])
         freeze.assert_not_called()
+
+    async def test_no_activation_without_closed_clients_or_while_blocked(self):
+        await cutover.assess(self.home, "prepare")
+        for action in ("apply", "recover", "return"):
+            result = await cutover.assess(self.home, action)
+            self.assertEqual(result["blockers"], ["close_clients_first"])
+        self.inventory.return_value = {"blockers": ["receipts"]}
+        with patch.object(cutover, "activate") as apply:
+            report = await cutover.assess(self.home, "apply", clients_closed=True)
+        self.assertIn("receipts", report["blockers"])
+        self.assertFalse(report["freeze_attempted"])
+        apply.assert_not_called()
+
+    async def test_locked_recheck_blocks_apply_after_new_subscription(self):
+        from contextlib import nullcontext
+        launcher = self.root / ".local/bin/interrupt-server"
+        original = self.root / "original"
+        launcher.rename(original)
+        original.chmod(0o700)
+        launcher.symlink_to(original)
+        self.target["python"] = sys.executable
+        await cutover.assess(self.home, "prepare")
+        self.inventory.side_effect = [{"blockers": []}, {"blockers": ["pending"]}]
+        with patch.object(cutover, "activate") as apply, patch.object(
+                cutover.preflight, "freeze", return_value=nullcontext(self.root / "backend")):
+            report = await cutover.assess(self.home, "apply", clients_closed=True)
+        self.assertEqual(report["blockers"], ["pending"])
+        self.assertTrue(report["freeze_attempted"])
+        apply.assert_not_called()
+
+    async def test_active_routes_pin_profile_and_review_is_per_activation(self):
+        from interrupt_v2.owner import owner, client_access
+        with owner(self.home, "installer"):
+            (self.home / "active-route.json").write_text("{}")
+        with self.assertRaisesRegex(RuntimeError, "active default route"):
+            with owner(self.home, "installer"):
+                self.fail()
+        with client_access(self.home):
+            pass
+        work = {"runs": [["job", "completed", 0]], "watches": [], "deliveries": []}
+        first = cutover.review_id({"id": "a"}, work)
+        self.assertNotEqual(first, cutover.review_id({"id": "b"}, work))
+        work["runs"].append(["another", "completed", 0])
+        self.assertNotEqual(first, cutover.review_id({"id": "a"}, work))

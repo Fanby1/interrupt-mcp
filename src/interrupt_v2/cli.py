@@ -19,7 +19,10 @@ def main():
     inventory = commands.add_parser("preflight").add_mutually_exclusive_group()
     inventory.add_argument("--rehearse", action="store_true")
     inventory.add_argument("--receipts", action="store_true")
-    commands.add_parser("cutover").add_argument("action", choices=["prepare", "check", "rehearse"])
+    cutover = commands.add_parser("cutover")
+    cutover.add_argument("action", choices=["prepare", "check", "rehearse", "apply", "recover", "review", "return"])
+    cutover.add_argument("--clients-closed", action="store_true")
+    cutover.add_argument("--review")
     commands.add_parser("bridge")
     commands.add_parser("provider").add_argument("--config", required=True)
     commands.add_parser("connect").add_argument("args", nargs=argparse.REMAINDER)
@@ -71,7 +74,7 @@ def main():
             raise SystemExit(2)
     elif args.command == "cutover":
         from .cutover import assess
-        result = asyncio.run(assess(home, args.action))
+        result = asyncio.run(assess(home, args.action, clients_closed=args.clients_closed, review=args.review))
         print(json.dumps(result, indent=2))
         if result["blockers"]:
             raise SystemExit(2)

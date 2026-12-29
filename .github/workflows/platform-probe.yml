@@ -54,7 +54,9 @@ jobs:
           previous, = pathlib.Path("lab-previous").glob("interrupt_mcp-*.whl")
           os.environ["LAB_PREVIOUS"] = str(previous.resolve())
           if sys.platform.startswith("linux"):
-              subprocess.run([sys.executable, "experiments/offline_routes.py"], check=True, timeout=180)
+              subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", ".venv"], check=True)
+              subprocess.run([sys.executable, "experiments/locked_plan.py"], check=True, timeout=240,
+                             env=dict(os.environ, LAB_LEGACY="1"))
           subprocess.run([sys.executable, "experiments/crash_pair.py"], check=True, timeout=300)
           subprocess.run([sys.executable, "experiments/probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/session_probe.py"], check=True)
