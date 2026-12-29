@@ -30,6 +30,7 @@ jobs:
       - run: python -m pip install .
       - run: interrupt init --mode local
       - run: python -m unittest discover -s tests -v
+      - run: python experiments/native_isolation.py
       - run: npm install --prefix lab-tools --no-audit --no-fund --ignore-scripts @openai/codex@0.180.0
       - name: Run isolated probes
         shell: python
