@@ -21,11 +21,51 @@ def invoke(home, *args):
         return json.loads(out.getvalue())
 
 
+async def launch_desktop(root, home, entry):
+    import psutil
+    import signal
+    import shlex
+
+    line, = [line for line in entry.read_text().splitlines() if line.startswith("Exec=")]
+    wrapper, field = shlex.split(line[5:])
+    assert field == "%U" and Path(wrapper).parent == home and "candidate-desktop-" in wrapper
+    env = {key: os.environ[key] for key in ("PATH", "DISPLAY", "XAUTHORITY", "LANG", "USER") if key in os.environ}
+    env.update(HOME=str(root), XDG_RUNTIME_DIR=str(root / "runtime"))
+    proc = await asyncio.create_subprocess_exec(wrapper, cwd=root, env=env, start_new_session=True,
+                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        async with asyncio.timeout(40):
+            while proc.returncode is None:
+                for child in psutil.Process(proc.pid).children(recursive=True):
+                    try:
+                        if any(arg.endswith("/interrupt-desktop-codex") for arg in child.cmdline()):
+                            assert child.environ()["INTERRUPT_V2_HOME"] == str(home)
+                            print("PASS: switched launcher started installed Desktop adapter", flush=True)
+                            return
+                    except psutil.NoSuchProcess:
+                        continue
+                await asyncio.sleep(.25)
+            raise RuntimeError("Desktop exited early")
+    finally:
+        if proc.returncode is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+            await proc.wait()
+            await asyncio.sleep(2)
+
+
 async def exercise(root):
     home = root / "candidate"
     binary = Path(os.environ["LAB_CODEX"]).resolve(strict=True)
     subprocess.run([sys.executable, str(Path(__file__).with_name("unattended_probe.py")),
                     "--tui", "--record-home", str(home)], check=True, timeout=110)
+    proof = os.environ.get("LAB_DESKTOP_RECORD")
+    if proof:
+        entry = root / ".local/share/applications/chatgpt.desktop"
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        adapter = Path(__file__).resolve().parents[1] / "bin/codex-desktop-shared"
+        original_entry = (root / "chatgpt.desktop").read_bytes().replace(b"/test/codex-desktop-shared", bytes(adapter))
+        entry.write_bytes(original_entry)
+        (home / "desktop-probe.json").write_bytes(Path(proof).read_bytes())
     prefix = "interrupt-drill-" + root.name + "-"
     config = root / ".config"
     units = config / "systemd/user"
@@ -84,6 +124,9 @@ async def exercise(root):
             assert busy["blockers"] == ["legacy_connected"], busy
         applied = await asyncio.to_thread(invoke, home, "apply", "--clients-closed")
         assert applied["state"] == "active", applied
+        if proof:
+            assert applied["routes"] == ["terminal", "desktop"]
+            await launch_desktop(root, home, entry)
         assert len(await lab.probe(root, legacy_config)) == 8
         assert (await lab.call(home, "delivery", "health"))["gate"] == "open"
         assert (await cutover.assess(home, "recover", clients_closed=True))["state"] == "no_transaction"
@@ -94,6 +137,8 @@ async def exercise(root):
         assert stale["blockers"] == ["review_changed"]
         returned = await asyncio.to_thread(invoke, home, "return", "--clients-closed", "--review", review["review"])
         assert returned["state"] == "restored", returned
+        if proof:
+            assert entry.read_bytes() == original_entry
         assert legacy_config.read_bytes() == original_config.replace(bytes(script), bytes(alias))
         print("PASS: guarded apply, review and explicit return on disposable services", flush=True)
     legacy_config.write_bytes(original_config)

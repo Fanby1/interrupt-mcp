@@ -67,7 +67,8 @@ async def manager(root, crash):
             await offline.return_to_legacy(home, locks(root), offline.effects(home), checkpoint)
             return
         await offline.rehearse(home, legacy, root / "interrupt-server", paths(root), locks(root), checkpoint,
-                                activate=crash in ("committed", "opened"))
+                                activate=crash in ("committed", "opened"),
+                                desktop=offline.describe(root / "chatgpt.desktop"))
     except ValueError as exc:
         if crash == "pending" and str(exc) == "legacy work outstanding":
             sys.exit(74)
@@ -186,6 +187,10 @@ import interrupt_v2.demo
 async def drill(root):
     (root / ".codex").mkdir(mode=0o700)
     home = root / "candidate"
+    desktop = root / "chatgpt.desktop"
+    desktop.write_text('[Desktop Entry]\nType=Application\nName=ChatGPT\n'
+                       'Exec=/usr/bin/env "CODEX_CLI_PATH=/test/codex-desktop-shared" /usr/bin/chatgpt %U\n')
+    original_desktop = desktop.read_bytes()
     launcher = root / "interrupt-server"
     old = root / "original"
     old.write_text(legacy_script(root) if REAL else "#!/bin/sh\nexec /usr/bin/sleep infinity\n")
@@ -255,11 +260,24 @@ async def drill(root):
             with closing(sqlite3.connect(database)) as db, db:
                 db.execute("DELETE FROM delivery_receipts")
             untouched = database.read_bytes()
-            for phase in ("disabled", ".timer", ".service", "mcp", "terminal",
+            for phase in ("disabled", ".timer", ".service", "mcp", "terminal", "desktop", "desktop-restored",
                           "terminal-restored", "mcp-restored", "units-restored", "normal"):
                 result = subprocess.run([sys.executable, __file__, str(root), phase], timeout=60)
                 assert result.returncode == (0 if phase == "normal" else 73), phase
                 assert database.read_bytes() == untouched
+                if phase == "desktop":
+                    updated = desktop.read_bytes()
+                    assert b"candidate-desktop-" in updated
+                    desktop.write_bytes(updated + b"# other edit\n")
+                    try:
+                        await offline.recover(home, locks(root))
+                    except ValueError as exc:
+                        assert "Desktop entry changed" in str(exc)
+                    else:
+                        raise AssertionError("recovered over Desktop edit")
+                    assert launcher.resolve() != old and (home / "offline.json").exists()
+                    assert desktop.read_bytes() == updated + b"# other edit\n"
+                    desktop.write_bytes(updated)
                 if phase != "normal":
                     if phase == "terminal":
                         roles = ("session", "delivery")
@@ -300,6 +318,7 @@ async def drill(root):
                         original += b"# retained\n"
                     assert await offline.recover(home, locks(root))
                 assert not await offline.recover(home, locks(root))
+                assert desktop.read_bytes() == original_desktop
                 assert [offline.inspect_unit(u) for u in units] == snapshot
                 if REAL:
                     await verify_legacy(root)
@@ -310,6 +329,7 @@ async def drill(root):
                 print("PASS: restored offline routes after", phase, flush=True)
             for phase in ("committed", "opened"):
                 await activation(root, phase)
+                assert desktop.read_bytes() == original_desktop
                 assert [offline.inspect_unit(u) for u in units] == snapshot
                 assert database.read_bytes() == untouched and config.read_bytes() == original
                 if REAL:

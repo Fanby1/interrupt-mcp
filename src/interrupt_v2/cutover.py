@@ -1,4 +1,4 @@
-"""Linux v1 to v2 terminal cutover with explicit offline and recovery actions."""
+"""Linux v1 to v2 terminal and Desktop cutover with explicit offline and recovery actions."""
 import asyncio
 import hashlib
 import json
@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tomllib
 
-from . import doctor, preflight, provider, registration, session
+from . import desktop_route, doctor, preflight, provider, registration, session
 from .owner import owner
 from .rpc import call
 from .runner import save
@@ -55,6 +55,12 @@ def routes():
     for name, marker in (("desktop", "codex-desktop-shared"), ("vscode", "codex-shared")):
         if entries[name] and marker in files[name].read_text(encoding="utf8"):
             clients.append(name)
+    if "desktop" in clients:
+        try:
+            route = desktop_route.plan(files["desktop"], Path("/preview"))
+            entries["desktop_adapter"] = describe(Path(route["adapter"]))
+        except (OSError, ValueError):
+            entries["desktop_adapter"] = None
     # Extract only the known legacy argv. Never copy provider or other MCP secrets.
     path = Path(os.environ.get("CODEX_HOME") or user / ".codex") / "config.toml"
     registration = tomllib.loads(path.read_text(encoding="utf8")).get("mcp_servers", {}).get("interrupt", {})
@@ -99,7 +105,7 @@ async def candidate(home):
                 builds=[services[role]["implementation"] for role in ("session", "delivery")]), report["clients"]
 
 
-def check_clients(home, legacy=None):
+def check_clients(home, legacy=None, desktop=False):
     """Check known stdio and Unix endpoints. External clients must also be closed."""
     import psutil
     if legacy:
@@ -111,7 +117,11 @@ def check_clients(home, legacy=None):
                 raise ValueError("legacy client connected")
     for proc in psutil.process_iter():
         try:
-            if proc.uids().effective != os.getuid() or not proc.name().startswith("python"):
+            if proc.uids().effective != os.getuid():
+                continue
+            if desktop and proc.name() == "ChatGPT":
+                raise ValueError("Desktop still running")
+            if not proc.name().startswith("python"):
                 continue
             argv = proc.cmdline()
         except psutil.NoSuchProcess:
@@ -129,18 +139,21 @@ async def activate(home, approved):
     legacy = approved["legacy"]
     entries = legacy["entries"]
     wanted = approved["target"]
-    if legacy["clients"] != ["terminal"] or len(set(wanted["builds"])) != 1:
+    if legacy["clients"] not in (["terminal"], ["terminal", "desktop"]) or len(set(wanted["builds"])) != 1:
         raise ValueError("unverified routes or services")
     identity = dict(backend=wanted["backend"], account=wanted["account"], python=wanted["python"],
                     implementation=wanted["builds"][0], codex_sha256=wanted["binary"])
     if legacy["units"]["shared.service"]["ActiveState"] != "active":
         raise ValueError("legacy service unavailable")
     units = [Path(entries[name]["path"]) for name in ("update.timer", "delivery.service", "shared.service")]
-    await asyncio.to_thread(check_clients, home, entries["mcp"])
+    desktop = None
+    if "desktop" in legacy["clients"]:
+        desktop = dict(entries["desktop"], legacy_adapter=entries["desktop_adapter"])
+    await asyncio.to_thread(check_clients, home, entries["mcp"], bool(desktop))
     if await asyncio.to_thread(routes) != legacy:
         raise ValueError("legacy routes changed")
     await offline.change_locked(home, entries["mcp"], Path(entries["terminal"]["path"]), units,
-                                lambda phase: None, activate=True, expected=identity)
+                                lambda phase: None, activate=True, expected=identity, desktop=desktop)
 
 
 def review_id(tx, work):
@@ -153,7 +166,8 @@ async def manage(home, action, review):
     if action == "recover":
         if not (home / "offline.json").exists():
             return dict(state="no_transaction", blockers=[])
-        await asyncio.to_thread(check_clients, home)
+        tx = json.loads(registration.read(home / "offline.json"))
+        await asyncio.to_thread(check_clients, home, desktop="desktop" in tx)
         await offline.recover(home, preflight.lock_paths())
         state = "active" if (home / "active-route.json").exists() else "restored"
         return dict(state=state, blockers=[])
@@ -161,7 +175,7 @@ async def manage(home, action, review):
         if (home / "offline.json").exists():
             return dict(state="blocked", blockers=["recover_required"])
         tx = json.loads(registration.read(home / "active-route.json"))
-        await asyncio.to_thread(check_clients, home)
+        await asyncio.to_thread(check_clients, home, desktop="desktop" in tx)
         offline.verify_new_routes(tx)
         if await offline.barrier(home) != tx["identity"]:
             raise ValueError("candidate changed")
@@ -185,7 +199,7 @@ async def assess(home, action, *, clients_closed=False, review=None):
             return await manage(home, action, review)
         return await assess_plan(home, action)
     except Exception as exc:
-        known = {"legacy client connected": "legacy_connected", "legacy MCP still running": "legacy_mcp",
+        known = {"Desktop still running": "desktop_running", "legacy client connected": "legacy_connected", "legacy MCP still running": "legacy_mcp",
                  "candidate MCP still running": "candidate_mcp", "candidate not paused and idle": "pause_and_drain",
                  "disconnect candidate threads before changing routes": "loaded_threads",
                  "candidate changed": "candidate_changed", "legacy work outstanding": "legacy_work",
@@ -212,7 +226,7 @@ async def assess_plan(home, action):
                     result = await snapshot(home, action, backend=backend, approved=approved)
                 if not result["blockers"] and action == "apply":
                     await activate(home, approved)
-                    return dict(state="active", blockers=[], routes=["terminal"], freeze_attempted=True)
+                    return dict(state="active", blockers=[], routes=result["routes"], freeze_attempted=True)
                 if not result["blockers"]:
                     result["state"] = "rehearsed_idle"
                 return dict(result, freeze_attempted=True)
@@ -251,6 +265,14 @@ async def snapshot(home, action, *, backend=None, approved=None):
     for client in legacy["clients"]:
         if clients[client]["state"] != "verified_in_isolation":
             blockers.append(client + "_unverified")
+        elif client == "desktop":
+            try:
+                adapter = legacy["entries"]["desktop_adapter"]
+                if not adapter or not os.access(adapter["path"], os.X_OK):
+                    raise ValueError("missing Desktop adapter")
+                desktop_route.plan(Path(legacy["entries"]["desktop"]["path"]), home / "candidate-desktop-preview")
+            except (OSError, ValueError):
+                blockers.append("desktop_route_unsupported")
         elif client != "terminal":
             blockers.append(client + "_route_unsupported")
     if action in ("rehearse", "apply"):

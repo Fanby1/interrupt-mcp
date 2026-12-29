@@ -49,6 +49,14 @@ def launch(home, thread=None):
         if str(UUID(thread)) != thread:
             raise ValueError("expected canonical thread ID")
         urls.append("codex://threads/" + thread)
+    return open_items(home, urls)
+
+
+def open_items(home, urls):
+    # Desktop Entry %U may supply file paths or URLs. Never accept Electron flags.
+    if any(not url.startswith(("codex://", "https://", "http://", "file://", "/"))
+           or any(ord(c) < 32 for c in url) for url in urls):
+        raise ValueError("unexpected Desktop item")
     with client_access(home):
         adapter_path = registered(home)
         if not adapter_path.is_absolute() or not os.access(adapter_path, os.X_OK):

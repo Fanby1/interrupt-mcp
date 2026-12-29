@@ -62,3 +62,35 @@ class DesktopTests(unittest.TestCase):
         startup = desktop.STARTUP + ["{}"]
         invoke(startup)
         self.run.assert_called_once_with([str(self.binary), *startup])
+
+    def test_desktop_items_never_become_electron_options(self):
+        for item in ("--user-data-dir=/other", "javascript:alert(1)", "file:///tmp/a\n"):
+            with self.assertRaises(ValueError):
+                desktop.open_items(self.home, [item])
+        self.run.assert_not_called()
+        items = ["codex://threads/123", "/tmp/space name", "https://example.invalid/?a=b&c=d"]
+        desktop.open_items(self.home, items)
+        self.assertEqual(self.run.call_args.args[0][-3:], items)
+
+    def test_entry_refuses_edits_and_unknown_routes(self):
+        from interrupt_v2 import desktop_route
+        entry = self.home / "chatgpt.desktop"
+        text = ('[Desktop Entry]\nName=ChatGPT\nType=Application\n'
+                'Exec=/usr/bin/env "CODEX_CLI_PATH=/test/codex-desktop-shared" /usr/bin/chatgpt %U\n')
+        wrapper = self.home / "candidate"
+        for suffix in ("Exec=other\n", "DBusActivatable=true\n", "[Desktop Action New]\n"):
+            entry.write_text(text + suffix)
+            with self.assertRaises(ValueError):
+                desktop_route.plan(entry, wrapper)
+        entry.write_text(text)
+        record = desktop_route.plan(entry, wrapper)
+        desktop_route.change(record)
+        changed = entry.read_text()
+        self.assertIn(f"Exec={wrapper} %U", changed)
+        entry.write_text(changed + "# drift\n")
+        with self.assertRaises(ValueError):
+            desktop_route.change(record, rollback=True)
+        self.assertTrue(entry.read_text().endswith("# drift\n"))
+        entry.write_text(changed)
+        desktop_route.change(record, rollback=True)
+        self.assertEqual(entry.read_text(), text)

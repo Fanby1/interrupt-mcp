@@ -9,7 +9,7 @@ import shlex
 import subprocess
 import uuid
 
-from . import preflight, provider, registration, session
+from . import desktop_route, preflight, provider, registration, session
 from .cutover import describe
 from .owner import owner
 from .rpc import call
@@ -46,6 +46,14 @@ def inspect_unit(path):
 
 
 def validate(tx):
+    if "desktop" in tx:
+        desktop_route.inspect(tx["desktop"])
+        adapter = tx["desktop"].get("legacy_adapter")
+        if adapter and (describe(Path(adapter["path"])) != adapter or not os.access(adapter["path"], os.X_OK)):
+            raise ValueError("legacy Desktop adapter changed")
+        wrapper = tx["desktop"]["wrapper"]
+        if describe(Path(wrapper["path"])) != wrapper or not os.access(wrapper["path"], os.X_OK):
+            raise ValueError("Desktop wrapper changed")
     for item in tx["units"]:
         current = inspect_unit(Path(item["file"]["path"]))
         if current["file"] != item["file"] or current["dest"] not in (None, item["dest"]):
@@ -117,7 +125,7 @@ async def barrier(home, *, committed=False):
     return dict(identity, account=account)
 
 
-def prepare(home, legacy, launcher, units, identity, backend):
+def prepare(home, legacy, launcher, units, identity, backend, desktop=None):
     # The launcher can be referenced by ExecStartPre. Keep the original target intact.
     old = os.readlink(launcher)
     wrapper = home / ("candidate-terminal-" + uuid.uuid4().hex)
@@ -135,6 +143,24 @@ def prepare(home, legacy, launcher, units, identity, backend):
               script=describe(Path(legacy["script"]["path"])), identity=identity,
               units=[inspect_unit(path) for path in units],
               registration=registration.plan(home, legacy, identity["python"]))
+    if desktop:
+        entry = Path(desktop["path"])
+        script = wrapper.with_name("candidate-desktop-" + tx["id"])
+        route = desktop_route.plan(entry, script)
+        if route["before"] != desktop["sha256"] or describe(entry) != {
+                key: desktop[key] for key in ("path", "resolved", "sha256")}:
+            raise ValueError("Desktop entry changed")
+        if "legacy_adapter" in desktop:
+            adapter = desktop["legacy_adapter"]
+            if not adapter or adapter["path"] != route["adapter"]:
+                raise ValueError("unknown Desktop adapter")
+            route["legacy_adapter"] = adapter
+        with script.open("x") as stream:
+            stream.write('#!/bin/sh\nexec ' + command + ' desktop-open -- "$@"\n')
+            os.fchmod(stream.fileno(), 0o700)
+            stream.flush()
+            os.fsync(stream.fileno())
+        tx["desktop"] = dict(route, wrapper=describe(script))
     validate(tx)
     save(home / "offline.json", tx)
     return tx
@@ -157,6 +183,9 @@ def stop(tx, checkpoint):
 async def restore(home, tx, checkpoint):
     systemctl("daemon-reload")
     validate(tx)
+    if "desktop" in tx:
+        desktop_route.change(tx["desktop"], rollback=True)
+        checkpoint("desktop-restored")
     terminal(tx, rollback=True)
     checkpoint("terminal-restored")
     registration.edit(tx["registration"], rollback=True)
@@ -183,6 +212,8 @@ async def restore(home, tx, checkpoint):
                 await asyncio.sleep(.2)
         if any(inspect_unit(Path(item["file"]["path"])) != item for item in tx["units"]):
             raise ValueError("unit changed during recovery")
+    if "desktop" in tx and desktop_route.inspect(tx["desktop"])[1] != tx["desktop"]["before"]:
+        raise ValueError("Desktop route not restored")
     checkpoint("units-restored")
     if tx["phase"] == "returning":
         (home / "active-route.json").unlink(missing_ok=True)
@@ -190,9 +221,11 @@ async def restore(home, tx, checkpoint):
     (home / "offline.json").unlink()
     sync(home)
     Path(tx["wrapper"]["path"]).unlink()
+    if "desktop" in tx:
+        Path(tx["desktop"]["wrapper"]["path"]).unlink()
 
 
-async def rehearse(home, legacy, launcher, units, locks, checkpoint, *, activate=False):
+async def rehearse(home, legacy, launcher, units, locks, checkpoint, *, activate=False, desktop=None):
     """Offline only. Caller must exclude external editors and connected clients."""
     if not units or any(not path.name.startswith("interrupt-drill-") for path in units):
         raise ValueError("only disposable rehearsal services supported")
@@ -200,10 +233,10 @@ async def rehearse(home, legacy, launcher, units, locks, checkpoint, *, activate
         inventory = preflight.registry(database)
         if inventory.get("pending") or inventory.get("receipts"):
             raise ValueError("legacy work outstanding")
-        await change_locked(home, legacy, launcher, units, checkpoint, activate=activate)
+        await change_locked(home, legacy, launcher, units, checkpoint, activate=activate, desktop=desktop)
 
 
-async def change_locked(home, legacy, launcher, units, checkpoint, *, activate, expected=None):
+async def change_locked(home, legacy, launcher, units, checkpoint, *, activate, expected=None, desktop=None):
     """Requires the installer, old registry, update and admission locks."""
     if any((home / name).exists() for name in ("switch.json", "offline.json", "active-route.json")):
         raise ValueError("unfinished transaction")
@@ -211,7 +244,7 @@ async def change_locked(home, legacy, launcher, units, checkpoint, *, activate, 
     if expected is not None and identity != expected:
         raise ValueError("planned candidate changed")
     backend = str(preflight.lock_paths()[1].with_name("app.sock.backend")) if expected is not None else None
-    tx = prepare(home, legacy, launcher, units, identity, backend)
+    tx = prepare(home, legacy, launcher, units, identity, backend, desktop)
     try:
         stop(tx, checkpoint)
         validate(tx)
@@ -219,10 +252,14 @@ async def change_locked(home, legacy, launcher, units, checkpoint, *, activate, 
         checkpoint("mcp")
         terminal(tx)
         checkpoint("terminal")
+        if "desktop" in tx:
+            desktop_route.change(tx["desktop"])
+            checkpoint("desktop")
         if await barrier(home) != identity:
             raise ValueError("candidate changed")
         if activate:
             verify_new_routes(tx)
+            await verify_desktop(home, tx)
             save(home / "offline.json", dict(tx, phase="committed"))
             checkpoint("committed")
     finally:
@@ -233,6 +270,8 @@ async def change_locked(home, legacy, launcher, units, checkpoint, *, activate, 
 
 def verify_new_routes(tx):
     validate(tx)
+    if "desktop" in tx and desktop_route.inspect(tx["desktop"])[1] != tx["desktop"]["after"]:
+        raise ValueError("Desktop no longer points at candidate")
     for item in tx["units"]:
         current = inspect_unit(Path(item["file"]["path"]))
         if current["active"] or current["dest"]:
@@ -245,9 +284,19 @@ def verify_new_routes(tx):
         raise ValueError("MCP no longer points at candidate")
 
 
+async def verify_desktop(home, tx):
+    if tx.get("desktop", {}).get("legacy_adapter"):
+        from . import doctor, evidence
+        services = await doctor.status(home)
+        result = await asyncio.to_thread(evidence.report, home, services, "desktop")
+        if result["state"] != "verified_in_isolation":
+            raise ValueError("Desktop evidence changed")
+
+
 async def recover_locked(home, tx, checkpoint):
     if tx["phase"] == "committed":
         verify_new_routes(tx)
+        await verify_desktop(home, tx)
         if await barrier(home, committed=True) != tx["identity"]:
             raise ValueError("candidate changed")
         result = await call(home, "delivery", "maintenance", mode="open", route=tx["id"])

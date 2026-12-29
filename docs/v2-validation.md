@@ -246,3 +246,9 @@ Linux 分别以 Desktop 内置 Codex、VS Code 模式的独立 Codex 执行 --re
 在有对应旧入口的 Linux 设备上执行 `python experiments/desktop_routes.py`，依赖 desktop-file-validate 和 gio。实验只读取 ~/.local/share/applications/chatgpt.desktop，复制到临时目录再替换唯一的已知 Exec 行，保留 %U。通过 GIO 启动参数记录器，验证线程深链与带转义字符和查询串的 HTTPS 链接分别作为两个参数到达。链接未打开，未发起网络请求。重复应用和重复回退均通过，原文件内容和权限恢复，模拟外部编辑时拒绝覆盖。实验未启动真实应用，尚未纳入离线切换事务。
 
 [客户端验收记录三平台回归](https://github.com/Fanby1/interrupt-mcp/actions/runs/52521880289) 在 Ubuntu、macOS、Windows 各运行 79 项单元测试，并通过各平台隔离实验。Linux 图形界面及 GIO 实验单独在本机执行。
+
+### Linux Desktop 联合切换与恢复
+
+在原有 offline_routes.py 临时服务演练中加入 Desktop 文件。分别在替换后和恢复后强制退出，重启管理器恢复，核对原文件、MCP、终端和服务。外部编辑后恢复被拒且日志保留。验证提交后向前恢复和显式回退。GIO 参数实验使用同一入口编辑模块。
+
+本机以 LAB_LEGACY=1、LAB_CODEX=/usr/lib/chatgpt/resources/codex、LAB_DESKTOP_RECORD 指向当前构建通过 desktop_roundtrip.py 生成的 desktop-probe.json，在隔离 Xvfb 环境执行 experiments/locked_plan.py。安装包和适配器使用生成验收记录时的同一个虚拟环境。使用真实旧脚本、独立单元、临时 HOME、测试提供商配置和临时 .desktop 文件。核实 CLI 的 apply 同时切换两个入口，从新 Exec 启动真实应用并发现使用候选目录的适配器子进程。关闭后验证八个 MCP 工具，执行 review、return，逐字节核对入口并重新连接旧服务。该步骤只验证启动与回退，接回和拒绝审批在独立图形实验中验证。未改用户的实际默认入口。

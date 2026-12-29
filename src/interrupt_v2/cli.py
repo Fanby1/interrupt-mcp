@@ -24,6 +24,7 @@ def main():
     cutover.add_argument("--clients-closed", action="store_true")
     cutover.add_argument("--review")
     commands.add_parser("bridge")
+    commands.add_parser("desktop-open").add_argument("items", nargs="*")
     commands.add_parser("desktop").add_argument("thread_id", nargs="?")
     commands.add_parser("provider").add_argument("--config", required=True)
     commands.add_parser("connect").add_argument("args", nargs=argparse.REMAINDER)
@@ -97,6 +98,9 @@ def main():
         from .owner import owner
         with owner(home, "installer"), owner(home, "session"):
             print(json.dumps(configure(home, args.config)))
+    elif args.command == "desktop-open":
+        from .desktop import open_items
+        raise SystemExit(open_items(home, args.items))
     elif args.command == "desktop":
         from .desktop import launch
         raise SystemExit(launch(home, args.thread_id))

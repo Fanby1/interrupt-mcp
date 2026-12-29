@@ -173,9 +173,11 @@ prepare 在候选目录保存 cutover-plan.json。记录已识别的旧 MCP 命�
 
 演练全程持有候选安装锁。只有初检通过时才额外获取旧更新锁、路由锁、工作登记目录锁和订阅库空写事务，重新读取服务与配置并从私有后端复查线程。在此期间旧客户端可能收到短暂维护错误。结果为 rehearsed_idle 时各锁已释放，旧系统继续正常接收工作。此命令不会启动切换、改写入口或自动关闭客户端。它不能替代正式切换时的锁内复查。
 
-### Linux 终端入口切换与恢复
+### Linux 终端和 Desktop 入口切换与恢复
 
-仅适用于已通过本机验收、只使用默认终端入口的 v1 安装。使用固定版本的独立 v2 管理环境。当前使用旧 Desktop 或 VS Code 共享适配器的安装会被拦截。切换不迁移旧线程、任务、订阅和历史。使用新版时从新线程开始。保留旧程序、服务文件、数据和所有候选目录。
+适用于通过本机验收的默认终端入口，以及同时使用已知 Linux Desktop 共享入口的 v1 安装。使用固定版本的独立 v2 管理环境。旧 VS Code 共享入口仍被拦截。切换不迁移旧线程、任务、订阅和历史。使用新版时从新线程开始。保留旧程序、服务文件、数据和所有候选目录。
+
+有 Desktop 时，需在同一候选目录用内置 Codex 完成终端和 Desktop 两种验收。只支持单一 Exec、通过 /usr/bin/env 指定 codex-desktop-shared、以 /usr/bin/chatgpt %U 启动的用户级普通文件。候选路径仅支持 ASCII 字母、数字及 / . _ -。应用使用独立数据目录，首次打开需重新完成引导。旧线程深链不会迁移。切换会保存 Exec、模式和文件摘要，核对原适配器及候选启动器。外部改动导致恢复中止时保留日志。切换和回退期间禁止同时编辑入口或重启应用，文件核对与替换之间仍存在竞态。
 
 先执行 prepare、check 和 rehearse。安排维护窗口，退出连接旧服务或候选服务的客户端、MCP 进程和可能改写配置的编辑器，暂停外部启动脚本。--clients-closed 表示操作者已核实这一点。程序会检查已知套接字和 Python MCP 命令行，无法发现全部自定义客户端，也无法阻止外部程序绕过锁重新启动。存在阻塞项时不要执行切换。
 
@@ -183,7 +185,7 @@ prepare 在候选目录保存 cutover-plan.json。记录已识别的旧 MCP 命�
 interrupt --home PROFILE cutover apply --clients-closed
 ```
 
-命令重新盘点并持锁复查。只有匹配已保存的切换计划、终端证据有效、服务身份正常且无未决工作时才停用旧服务和定时器、替换 MCP 注册与终端软链接。返回 active 后，原 interrupt-server 启动器仅支持 connect 和 connect THREAD_ID，线程 ID 必须属于新版。后续维护使用独立的 interrupt 命令。active-route.json 存在时固定当前服务版本和提供商，直接换版、禁用和重新选择提供商会被拒绝。
+命令重新盘点并持锁复查。只有匹配已保存的切换计划、终端证据有效、服务身份正常且无未决工作时才停用旧服务和定时器、替换 MCP 注册、终端软链接及计划中的 Desktop 入口。返回 active 后，原 interrupt-server 启动器仅支持 connect 和 connect THREAD_ID，线程 ID 必须属于新版。后续维护使用独立的 interrupt 命令。active-route.json 存在时固定当前服务版本和提供商，直接换版、禁用和重新选择提供商会被拒绝。
 
 如果管理器中断，在同一用户、环境和 PROFILE 下保持客户端关闭，执行以下命令。它只处理 offline.json，v2 包换版使用单独的 recover 命令。
 
@@ -228,4 +230,4 @@ python experiments/desktop_roundtrip.py --vscode --record-home IDE_PROFILE
 
 Desktop 使用应用自带的 Codex 和普通 Session。VS Code 需要 enable full --vscode，设置 LAB_CODEX 和 LAB_EXTENSION 为原生程序与扩展目录的绝对路径。当前只接受 ~/.vscode/extensions 下唯一的 openai.chatgpt-*-linux-x64 安装。测试使用一次性配置和回环模型，目标目录仅写入 desktop-probe.json 或 vscode-probe.json。重测开始后原结果失效。
 
-运行 `interrupt --home PROFILE doctor` 查看 clients。verified_in_isolation 表示该客户端在隔离配置中接回原线程并拒绝审批，当前 Codex、适配器、客户端关键文件、系统环境、服务构建和启动模式匹配。检查 VS Code 时会读取整个扩展目录计算摘要。incomplete 表示测试未完成，stale 表示文件或环境变化，unmatched 表示服务或模式不匹配。缺少文件或安装无法识别时可能显示 unavailable。记录不证明实际账号、Desktop IPC、默认启动入口或多个客户端同时共用同一配置已经验收。切换检查即使识别了图形客户端的隔离记录，仍通过 desktop_route_unsupported 或 vscode_route_unsupported 阻止自动替换对应入口。
+运行 `interrupt --home PROFILE doctor` 查看 clients。verified_in_isolation 表示该客户端在隔离配置中接回原线程并拒绝审批，当前 Codex、适配器、客户端关键文件、系统环境、服务构建和启动模式匹配。检查 VS Code 时会读取整个扩展目录计算摘要。incomplete 表示测试未完成，stale 表示文件或环境变化，unmatched 表示服务或模式不匹配。缺少文件或安装无法识别时可能显示 unavailable。记录不证明实际账号、Desktop IPC、默认启动入口或多个客户端同时共用同一配置已经验收。不支持的入口会返回 desktop_route_unsupported 或 vscode_route_unsupported。
