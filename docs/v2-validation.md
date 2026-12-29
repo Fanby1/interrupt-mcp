@@ -252,3 +252,11 @@ Linux 分别以 Desktop 内置 Codex、VS Code 模式的独立 Codex 执行 --re
 在原有 offline_routes.py 临时服务演练中加入 Desktop 文件。分别在替换后和恢复后强制退出，重启管理器恢复，核对原文件、MCP、终端和服务。外部编辑后恢复被拒且日志保留。验证提交后向前恢复和显式回退。GIO 参数实验使用同一入口编辑模块。
 
 本机以 LAB_LEGACY=1、LAB_CODEX=/usr/lib/chatgpt/resources/codex、LAB_DESKTOP_RECORD 指向当前构建通过 desktop_roundtrip.py 生成的 desktop-probe.json，在隔离 Xvfb 环境执行 experiments/locked_plan.py。安装包和适配器使用生成验收记录时的同一个虚拟环境。使用真实旧脚本、独立单元、临时 HOME、测试提供商配置和临时 .desktop 文件。核实 CLI 的 apply 同时切换两个入口，从新 Exec 启动真实应用并发现使用候选目录的适配器子进程。关闭后验证八个 MCP 工具，执行 review、return，逐字节核对入口并重新连接旧服务。该步骤只验证启动与回退，接回和拒绝审批在独立图形实验中验证。未改用户的实际默认入口。
+
+[联合切换回归](https://github.com/Fanby1/interrupt-mcp/actions/runs/52524448834) 三个平台各运行 81 项单元测试，Ubuntu 额外通过 desktop 和 desktop-restored 两处强制中断恢复及隔离服务切换。CI 中的 Desktop 文件为测试样本，图形应用仅在本机验证。
+
+固定版候选 174838f 在独立虚拟环境安装后，用内置 Codex 重跑终端与 Desktop 验收。真实旧环境只做盘点。候选使用选定的第三方配置，以暂停状态注册，prepare 和 check 均识别终端与 Desktop，plan_matches=true。旧订阅、回执、活动单元和忙碌线程阻止继续，随后停用候选并保留计划。没有切换用户默认入口。
+
+### 分辨 v1 监听状态
+
+Linux 下用 `python experiments/legacy_drain.py` 只读检查默认订阅库、事件库和 /proc/locks。按订阅游标后的首个事件匹配回执，只输出分组计数。listener_lock 表示该订阅对应文件上观察到排他锁，cursor_lock 是线程在该通道共用的游标锁。单独用 preflight --receipts 核对回合状态。锁表和数据库采样并非原子操作，未观察到锁不能证明任务可删除。此命令不改变切换门槛。用临时 SQLite 数据和实际 flock 检查过乱序事件、其他事件的回执、锁持有与释放及缺少回合 ID。
