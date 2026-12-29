@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import shutil
 import socket
 import sqlite3
 import subprocess as sp
@@ -123,7 +122,7 @@ def codex(root):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         url = f"ws://127.0.0.1:{sock.getsockname()[1]}"
-    proc = sp.Popen([*cmd, "app-server", "--listen", url], cwd=root, env=env,
+    proc = sp.Popen([*cmd, "app-server", "--disable", "plugins", "--listen", url], cwd=root, env=env,
                     stdin=sp.DEVNULL, stdout=sp.DEVNULL)
     try:
         def ready():
@@ -171,14 +170,15 @@ if __name__ == "__main__":
               "approval_route": "UNTESTED", "conditional_goal": "BLOCKED"}
     for probe in (events, survival, codex):
         try:
-            tmp = Path(tempfile.mkdtemp(prefix="interrupt 空 格 "))
+            profile = tempfile.TemporaryDirectory(prefix="interrupt 空 格 ")
+            tmp = Path(profile.name)
             try:
                 result = probe(tmp)
             finally:
                 # Windows may briefly retain the killed server's log handles.
                 for attempt in range(21):
                     try:
-                        shutil.rmtree(tmp)
+                        profile.cleanup()
                         break
                     except PermissionError as error:
                         if os.name != "nt" or attempt == 20:
