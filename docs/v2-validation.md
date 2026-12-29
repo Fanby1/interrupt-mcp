@@ -23,3 +23,17 @@
 ## Local 安装与 stdio
 
 [三平台 Local 验证](https://github.com/Fanby1/interrupt-mcp/actions/runs/52474024326) 在 Python 3.12 上从源码安装包，执行 interrupt init、真实 MCP stdio 工具调用、独立发布、过滤、幂等冲突、取消等待、启动和停止直接子进程、重启后历史回读。本地另以独立 Python 3.14 环境验证。操作见 [Local 试用](v2-local.md)。这些结果不覆盖 Full 服务。
+
+## Full 的进程边界
+
+[独立 Delivery 与 MCP 实验](https://github.com/Fanby1/interrupt-mcp/actions/runs/52476427997) 在三个系统中分别启动真实 stdio MCP 和独立的 Delivery 测试进程。登记订阅后强制结束 Delivery，确认 Full 工具拒绝降级启动，独立发布器写入事件，随后重启 Delivery。测试校验了补投内容、启动与订阅一并持久化、Runner 退出结果以及错误密钥被拒绝。后端是测试进程内部的记录器，Runner 采用普通进程隔离。此实验不证明登录会话下的服务隔离或真实模型投递。
+
+Linux 本机使用独立安装的解释器运行以下实验。LAB_CODEX 指向本机 Codex 可执行文件。实验在用户目录创建临时私有配置，不读取正式服务的线程。每次随机命名两个 transient unit，先确认两者都 ready，停止实验 Session 后通过 Delivery 启动独立 transient Runner 并检查任务退出码。实测通过。
+
+```sh
+LAB_CODEX="$HOME/.local/lib/interrupt-mcp/codex" .venv-v2/bin/python experiments/linux_pair.py
+```
+
+开发期前台命令为 interrupt session --codex <绝对路径>、interrupt delivery、interrupt status --json 和 interrupt mcp --mode full。Session 使用独立的 v2 配置子目录和每次启动随机的 WebSocket 凭据。Delivery 的正式前台入口目前仅开放给已验证 systemd 用户单元的 Linux。其他平台测试使用显式测试宿主。不要将正式客户端配置切到这些实验入口。
+
+[已安装的 Session 原生探测及 19 项测试](https://github.com/Fanby1/interrupt-mcp/actions/runs/52476954879) 在三端通过。真实 Codex 拒绝无令牌连接，两个认证客户端共享临时线程可见性，未登录时拒绝创建绑定。另以 WebSocket 模拟服务验证准备后切换工作区、活跃回合匹配、完整输入唯一性及历史核对。仍缺真实登录账户的原线程写入、审批归属、桌面断开和接回证据。
