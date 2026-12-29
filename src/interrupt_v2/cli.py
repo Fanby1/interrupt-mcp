@@ -110,7 +110,9 @@ def main():
             raise SystemExit(2)
     elif args.command == "maintenance":
         from .rpc import call
-        print(json.dumps(asyncio.run(call(home, "delivery", "maintenance", mode=args.mode))))
+        from .owner import client_access
+        with client_access(home):
+            print(json.dumps(asyncio.run(call(home, "delivery", "maintenance", mode=args.mode))))
     elif args.command in ("seal", "prune"):
         from .rpc import call
         params = dict(channel_id=args.channel_id)

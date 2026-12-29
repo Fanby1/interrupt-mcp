@@ -87,6 +87,80 @@ async def fail_install(home, staged, original, process):
     print("PASS: actual previous services recovered after candidate registration failure")
 
 
+async def interrupt_switch(home, cli, staged, phase, original, worker, request, run):
+    """Simulate an installer dying with a partially removed pair or committed replacement."""
+    script = """
+import asyncio, os, sys
+from pathlib import Path
+from interrupt_v2 import releases
+home, release, phase = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+save = releases.save
+def fault(path, data):
+    save(path, data)
+    if phase == "replacing" and path.name == "services.json" and data["installed"] == ["session"]:
+        os._exit(73)
+    if phase == "committed" and path.name == "switch.json" and data["phase"] == "committed":
+        os._exit(73)
+releases.save = fault
+asyncio.run(releases.switch(home, release))
+"""
+    proc = await asyncio.create_subprocess_exec(sys.executable, "-I", "-c", script,
+                                                str(home), staged["release"], phase)
+    assert await proc.wait() == 73
+    journal = home / "switch.json"
+    tx = json.loads(journal.read_text(encoding="utf8"))
+    assert tx["phase"] == phase and worker.is_running()
+    if phase == "committed":
+        try:
+            await rpc.call(home, "delivery", "maintenance", mode="open")
+        except RuntimeError as exc:
+            assert "unfinished switch" in str(exc)
+        else:
+            raise AssertionError("unrelated caller reopened a committed switch")
+        assert (await rpc.call(home, "delivery", "health"))["gate"] == "paused"
+        # Lose the success response after reopening. A second recovery must
+        # preserve the newly admitted request, not restore the old DB backup.
+        script = """
+import asyncio, os, sys
+from pathlib import Path
+from interrupt_v2 import releases
+home = Path(sys.argv[1])
+original = releases.call
+async def fault(home, role, method, **params):
+    result = await original(home, role, method, **params)
+    if method == "maintenance" and result["gate"] == "open":
+        os._exit(74)
+    return result
+releases.call = fault
+asyncio.run(releases.switch(home, recover=True))
+"""
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-I", "-c", script, str(home))
+        assert await proc.wait() == 74 and journal.exists()
+        after = dict(job="demo", params={"receipt": 92}, request_id="post-commit")
+        accepted = await rpc.call(home, "delivery", "run_start", **after)
+    restored = await cli("recover")
+    if phase == "committed":
+        assert await rpc.call(home, "delivery", "run_start", **after) == accepted
+        async with asyncio.timeout(60):
+            while True:
+                job = await rpc.call(home, "delivery", "run_get", run_id=accepted["run_id"])
+                if job["status"] == "completed":
+                    break
+                if job["status"] in ("failed", "launch_failed", "cancelled"):
+                    raise RuntimeError(job["status"])
+                await asyncio.sleep(.3)
+        print("PASS: post-commit request retained across loss of gate response", flush=True)
+    expected = staged["python"] if phase == "committed" else original["session"]["python"]
+    assert restored["recovered"] == ("committed" if phase == "committed" else "previous")
+    health = await cli("status")
+    assert health["session"]["python"] == health["delivery"]["python"] == expected
+    assert health["delivery"]["gate"] == original["delivery"]["gate"]
+    assert health["session"]["backend"] == original["session"]["backend"]
+    assert not journal.exists() and worker.is_running()
+    assert await rpc.call(home, "delivery", "run_start", **request) == run
+    print("PASS: recovered interrupted", phase, "switch with live worker and original request", flush=True)
+
+
 async def upgrade(home, cli):
     from interrupt_v2.events import read
     import psutil
@@ -98,7 +172,7 @@ import os, json, sys, subprocess, time
 from pathlib import Path
 folder = Path(__file__).parent
 (folder / "running").write_text(str(os.getpid()))
-until = time.monotonic() + 300
+until = time.monotonic() + 480
 while not (folder / "finish").exists():
     if time.monotonic() > until:
         sys.exit(2)
@@ -119,6 +193,10 @@ subprocess.run([*json.loads(os.environ["INTERRUPT_PUBLISH"]), "done", "one"],
         assert not (await cli("disable", "full", code=2))["disabled"]
         if os.environ.get("LAB_FAIL_INSTALL"):
             await fail_install(home, staged, original, process)
+        if os.environ.get("LAB_CRASH_SWITCH"):
+            for phase in ("replacing", "committed"):
+                await interrupt_switch(home, cli, staged, phase, original, process, spec, run)
+            await cli("rollback")
         for action in (("upgrade", staged["release"]), ("rollback",)):
             result = await cli(*action)
             if "LAB_PREVIOUS" in os.environ:

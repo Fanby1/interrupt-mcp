@@ -12,6 +12,7 @@ import uuid
 import venv
 
 from . import lifecycle
+from .control import SCHEMA_VERSION
 from .native import Native
 from .owner import owner
 from .rpc import call
@@ -65,10 +66,21 @@ def candidate(home, release):
     return info["python"]
 
 
+def verify_control(home):
+    path = home / "control.sqlite"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("missing control database")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            raise ValueError("incompatible on-disk control schema")
+
+
 def backup(home, dest):
     with closing(sqlite3.connect((home / "control.sqlite").as_uri() + "?mode=ro", uri=True)) as src:
         with closing(sqlite3.connect(dest)) as dst:
             src.backup(dst)
+            if dst.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                raise ValueError("incompatible backup schema")
             if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("control backup failed verification")
 
@@ -106,6 +118,7 @@ async def switch(home, release=None, *, recover=False):
         state = load(home / "services.json")
         if recover:
             tx = load(journal)
+            await asyncio.to_thread(verify_control, home)
             if tx["phase"] == "committed":
                 # Activation may have reached the outside world. Finish forward only.
                 await finish(home, tx)
@@ -114,8 +127,7 @@ async def switch(home, release=None, *, recover=False):
                 await replace(home, state, tx["old"], tx["backend"])
             elif tx["phase"] != "freezing":
                 raise RuntimeError("unrecognized maintenance phase")
-            await call(home, "delivery", "maintenance", mode=tx["gate"])
-            journal.unlink()
+            await restore_gate(home, tx)
             return {"recovered": "previous"}
         if journal.exists():
             raise ValueError("unfinished switch: run recover")
@@ -126,8 +138,9 @@ async def switch(home, release=None, *, recover=False):
         if Path(target) == Path(old):
             raise ValueError("already active")
         current, new = await asyncio.gather(*(asyncio.to_thread(probe, p) for p in (old, target)))
-        if any(current[k] != new[k] for k in ("protocol", "schema")):
+        if current["schema"] != SCHEMA_VERSION or any(current[k] != new[k] for k in ("protocol", "schema")):
             raise ValueError("incompatible control schema or protocol")
+        await asyncio.to_thread(verify_control, home)
         session = await call(home, "session", "health")
         health = await call(home, "delivery", "health")
         if any(Path(h["python"]) != Path(old) or h["state"] != "ready" for h in (session, health)):
@@ -136,7 +149,9 @@ async def switch(home, release=None, *, recover=False):
                   phase="freezing", backup="control-" + uuid.uuid4().hex + ".sqlite")
         save(journal, tx)
         try:
-            snapshot = await call(home, "delivery", "maintenance", mode="paused")
+            snapshot = await call(home, "delivery", "maintenance", mode="paused", switch=tx["backup"])
+            if snapshot["gate"] != "paused":
+                raise RuntimeError("maintenance pause not confirmed")
             if snapshot["pending"]["deliveries"] or snapshot["pending"]["runs"].get("launching"):
                 raise ValueError("unresolved delivery or launch")
             await lifecycle.check_threads(home)
@@ -147,8 +162,7 @@ async def switch(home, release=None, *, recover=False):
         except BaseException:
             if tx["phase"] == "replacing":
                 await replace(home, state, old, tx["backend"])
-            await call(home, "delivery", "maintenance", mode=tx["gate"])
-            journal.unlink()
+            await restore_gate(home, tx)
             raise
         tx["phase"] = "committed"
         save(journal, tx)
@@ -156,13 +170,31 @@ async def switch(home, release=None, *, recover=False):
         return dict(active=new, previous=current, backup=tx["backup"])
 
 
-async def finish(home, tx):
+async def verify_pair(home, tx, expected):
     session = await lifecycle.ready(home, "session")
     delivery = await lifecycle.ready(home, "delivery")
     if session["backend"] != tx["backend"] or any(
-            Path(info["python"]) != Path(tx["new"]) for info in (session, delivery)):
-        raise RuntimeError("candidate identity mismatch; maintenance retained")
+            Path(info["python"]) != Path(expected) for info in (session, delivery)):
+        raise RuntimeError("service identity mismatch; maintenance retained")
+    if delivery["gate"] not in ("paused", tx["gate"]):
+        raise RuntimeError("unexpected maintenance gate")
+    await asyncio.to_thread(verify_control, home)
+
+
+async def restore_gate(home, tx):
+    await verify_pair(home, tx, tx["old"])
+    await reopen(home, tx)
+
+
+async def reopen(home, tx):
+    snapshot = await call(home, "delivery", "maintenance", mode=tx["gate"], switch=tx["backup"])
+    if snapshot["gate"] != tx["gate"]:
+        raise RuntimeError("maintenance gate not restored")
+    (home / "switch.json").unlink()
+
+
+async def finish(home, tx):
+    await verify_pair(home, tx, tx["new"])
     save(home / "previous.json", {"python": tx["old"]})
     save(home / "active.json", {"python": tx["new"]})
-    await call(home, "delivery", "maintenance", mode=tx["gate"])
-    (home / "switch.json").unlink()
+    await reopen(home, tx)

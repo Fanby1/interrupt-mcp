@@ -1,5 +1,6 @@
 """Delivery service lifecycle, independent of Session availability."""
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -31,6 +32,13 @@ class Delivery:
         if not self.ready:
             raise ValueError("recovering")
         if method == "maintenance":
+            journal = self.store.home / "switch.json"
+            if journal.exists():
+                tx = json.loads(journal.read_text(encoding="utf8"))
+                if params.get("switch") != tx["backup"] or params["mode"] not in ("paused", tx["gate"]):
+                    raise ValueError("unfinished switch: run recover")
+            elif "switch" in params:
+                raise ValueError("stale switch")
             result = await database_call(self.store.inventory, params["mode"])
             self.dispatch.changed()
             self.launch.set()

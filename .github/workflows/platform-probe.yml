@@ -70,4 +70,5 @@ jobs:
                   print("PASS: doctor matched isolated terminal evidence to registered services")
               finally:
                   assert json.loads(cli("disable", "full"))["disabled"]
+          os.environ["LAB_CRASH_SWITCH"] = "1"
           subprocess.run([sys.executable, "experiments/install_pair.py"], check=True)
