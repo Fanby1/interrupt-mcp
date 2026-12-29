@@ -266,3 +266,11 @@ Linux 下用 `python experiments/legacy_drain.py` 只读检查默认订阅库、
 unattended_probe.py 和 desktop_roundtrip.py 现在共用 thread_tools.py。终端、Desktop 或 VS Code 创建线程并断开后，测试通过独立 App Server 连接在原线程上调用 mcpServer/tool/call。绑定仍由 Session 核验。使用 channel_open 和 watch_once 建立订阅，断开后以同一请求 ID 重试，要求返回相同的订阅 ID。按工具返回的 publish_argv 两次独立发布相同事件，两次均返回 seq=1。原客户端接回处理审批后，watch_get 须与 Delivery 直接查询的终态完全一致，历史只能多出一个后台回合。
 
 本机 Linux 终端、Desktop 和 VS Code 均通过，测试使用回环模型。MCP 请求由测试连接明确发起，未验证远端模型会自主选择这些工具。此前生成的接回验收记录不单独证明工具调用。
+
+[三平台回归](https://github.com/Fanby1/interrupt-mcp/actions/runs/52527254079) 在 Ubuntu、macOS 和 Windows 各运行 81 项单元测试，均通过 Full MCP 订阅重试、重复发布、原生终端接回审批和最终序号核对。图形客户端仅在 Linux 单独验证。
+
+### 只读核对旧回执的可见操作
+
+Linux 下使用安装候选包的 Python 运行 `python experiments/legacy_receipts.py`。仅读取默认套接字对应的回执，最多 50 条，每条最多查询 15 页，每页 10 轮。精确匹配线程与回合 ID，再统计用户消息中整行事件标识的出现次数及已返回的各类记录条数。未找到回合时输出 unknown，未识别的记录类型归为 other。只读调用 thread/turns/list，不恢复线程、不调用工具、不读取事件载荷库、不改订阅。消息正文只在内存中用于匹配，不写入报告。
+
+本机一个中断回合匹配到一次标识，可见一条用户消息和一条助手消息。未出现工具记录不能证明没有外部效果，也不构成归档或重放授权。模拟测试核对分页、相同标识但不同回合、错误事件号、输出脱敏和只读方法。
