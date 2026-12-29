@@ -34,7 +34,7 @@ async def seeded_session(home, binary, workspace, methods):
                             assert msg["params"]["turn"]["status"] == "completed"
                             break
                 with observe_responses(methods, thread):
-                    yield
+                    yield thread
 
 
 def observe_responses(methods, thread):
@@ -58,6 +58,10 @@ def observe_responses(methods, thread):
                     method = pending.pop(msg["id"])
                     if method == "thread/list" and any(t["id"] == thread for t in msg["result"]["data"]):
                         methods.add("seeded_thread_visible")
+                    if method == "thread/read" and msg["result"]["thread"]["id"] == thread:
+                        methods.add("seeded_thread_read")
+                    if method == "thread/resume" and msg["result"]["thread"]["id"] == thread:
+                        methods.add("seeded_thread_resumed")
                     methods.add(method)
 
         await original(Trace(), back, owners)

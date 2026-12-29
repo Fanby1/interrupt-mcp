@@ -97,7 +97,7 @@ VS Code 1.148.0 与 openai.chatgpt 26.1120.50957 在 Xvfb 中通过实际扩展�
 - VS Code 1.148.0 + openai.chatgpt 26.1120.50957 使用上节命令。
 - Desktop 26.1117.41037 + 随附 Codex 0.171.0-alpha.13 使用 `xvfb-run -a python experiments/desktop_probe.py`。脚本仅适用于 /usr/lib/chatgpt 下的 Linux 安装。启动配置读取走桌面自带 CLI，实验桥接仅测试共享协议，未启用 codex_app 和桌面 IPC。Desktop 会主动写入配置并请求安装插件，必须使用独立测试目录，不将此脚本用于正式路由。
 
-这些结果只证明客户端收到了正确的线程列表。尚未验证从图形界面创建原始回合、断开后投递、回到同一线程和图形界面审批。两端继续保留受限状态。
+Desktop 追加深链实验，将临时线程 ID 通过 codex://threads/<ID> 传入。观察到 thread/read 返回相同 ID，调用参数 includeTurns=false。增加 `--require-resume` 后，25 秒内未收到同一 ID 的成功 thread/resume 响应。读取元数据不计作接回。尚未验证从图形界面创建原始回合、断开后投递、回到同一线程和图形界面审批。两端继续保留受限状态。
 
 ## 旧入口维护演练
 

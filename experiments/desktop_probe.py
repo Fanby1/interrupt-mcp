@@ -9,7 +9,7 @@ import tempfile
 from vscode_probe import seeded_session
 
 
-async def probe(root):
+async def probe(root, require_resume):
     home = root / "profile"
     home.mkdir(mode=0o700)
     runtime = root / "runtime"
@@ -37,16 +37,20 @@ exit 2
     methods = set()
     workspace = root / "empty"
     workspace.mkdir()
-    async with seeded_session(home, binary, workspace, methods):
+    required = {"seeded_thread_read", "seeded_thread_visible", "initialize", "thread/list", "account/read"}
+    if require_resume:
+        required.add("seeded_thread_resumed")
+    async with seeded_session(home, binary, workspace, methods) as thread:
         proc = await asyncio.create_subprocess_exec(
             "/usr/lib/chatgpt/ChatGPT", "--disable-gpu", "--user-data-dir=" + str(root / "data"),
+            "codex://threads/" + thread,
             cwd=root, env=env, start_new_session=True, stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL)
         try:
             async with asyncio.timeout(25):
                 while proc.returncode is None:
-                    if {"seeded_thread_visible", "initialize", "thread/list", "account/read"} <= methods:
-                        print("PASS: isolated Desktop listed threads through v2 without Desktop IPC")
+                    if required <= methods:
+                        print("PASS: isolated Desktop read seeded thread metadata without Desktop IPC")
                         return
                     await asyncio.sleep(.25)
                 raise RuntimeError("Desktop exited")
@@ -62,5 +66,9 @@ exit 2
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--require-resume", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir=Path.home()) as folder:
-        asyncio.run(probe(Path(folder)))
+        asyncio.run(probe(Path(folder), args.require_resume))
