@@ -60,6 +60,7 @@ if ($p.operation -eq "install") {
         Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false
     }
 }
+exit 0
 """
 
 

@@ -18,6 +18,7 @@ def main():
     commands.add_parser("delivery")
     commands.add_parser("bind").add_argument("thread_id")
     commands.add_parser("status").add_argument("--json", action="store_true")
+    commands.add_parser("doctor").add_argument("--mode", choices=["local","full"], default="full")
     enable = commands.add_parser("enable")
     enable.add_argument("mode", choices=["full"])
     enable.add_argument("--codex", required=True)
@@ -64,15 +65,10 @@ def main():
     elif args.command == "bind":
         from .rpc import call
         print(json.dumps(asyncio.run(call(home, "delivery", "bind", thread_id=args.thread_id))))
-    elif args.command == "status":
-        from .rpc import call
-        result = {}
-        for name in ("delivery", "session"):
-            try:
-                result[name] = asyncio.run(call(home, name, "health"))
-            except Exception as exc:
-                result[name] = dict(state="unavailable", reason=type(exc).__name__)
-        print(json.dumps(result))
+    elif args.command in ("status", "doctor"):
+        from .doctor import status, doctor
+        task = status(home) if args.command == "status" else doctor(home, args.mode)
+        print(json.dumps(asyncio.run(task), indent=2))
 
 
 if __name__ == "__main__":

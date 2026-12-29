@@ -56,6 +56,19 @@ async def connection(info):
         yield client
 
 
+def windows_session_job():
+    # Only Session and its App Server belong to this job. Independently
+    # scheduled Delivery and Runner processes must never inherit it.
+    import win32api
+    import win32job
+    job = win32job.CreateJobObject(None, None)
+    kind = win32job.JobObjectExtendedLimitInformation
+    limits = win32job.QueryInformationJobObject(job, kind)
+    limits["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    win32job.SetInformationJobObject(job, kind, limits)
+    return job
+
+
 async def serve(home, binary):
     home = home.resolve()
     with owner(home, "session"):
@@ -71,12 +84,23 @@ async def serve(home, binary):
             url = f"ws://127.0.0.1:{sock.getsockname()[1]}"
         token = secrets.token_urlsafe(48)
         info = dict(url=url, token=token, backend=json.loads(identity.read_text()))
+        job = windows_session_job() if os.name == "nt" else None
         proc = await asyncio.create_subprocess_exec(
             str(Path(binary).resolve(strict=True)), "app-server", "--listen", url,
             "--ws-auth", "capability-token", "--ws-token-sha256", hashlib.sha256(token.encode()).hexdigest(),
             "--disable", "plugins", env=dict(os.environ, CODEX_HOME=str(profile)),
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
         try:
+            if job is not None:
+                import win32api
+                import win32con
+                import win32job
+                handle = win32api.OpenProcess(win32con.PROCESS_SET_QUOTA | win32con.PROCESS_TERMINATE,
+                                              False, proc.pid)
+                try:
+                    win32job.AssignProcessToJobObject(job, handle)
+                finally:
+                    handle.Close()
             async with asyncio.timeout(25):
                 while proc.returncode is None:
                     try:
@@ -107,6 +131,8 @@ async def serve(home, binary):
             if proc.returncode is None:
                 proc.terminate()
                 await proc.wait()
+            if job is not None:
+                job.Close()
 
 
 class Backend:

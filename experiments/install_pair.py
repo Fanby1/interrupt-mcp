@@ -26,6 +26,8 @@ async def exercise(home):
         result = await cli("enable", "full", "--codex", os.environ["LAB_CODEX"])
         assert result["route"] == "isolated"
         status = await cli("status", "--json")
+        report = await cli("doctor", "--mode", "full")
+        assert report["loaded_threads"] == 0 and not report["account_identifiable"]
         assert status["session"]["state"] == status["delivery"]["state"] == "ready"
         spec = {"receipt": 17}
         run = await rpc.call(home, "delivery", "run_start", job="demo", params=spec, request_id="one")
