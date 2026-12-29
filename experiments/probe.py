@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import socket
 import sqlite3
 import subprocess as sp
@@ -154,8 +155,19 @@ if __name__ == "__main__":
               "approval_route": "UNTESTED", "conditional_goal": "BLOCKED"}
     for probe in (events, survival, codex):
         try:
-            with tempfile.TemporaryDirectory(prefix="interrupt 空 格 ") as tmp:
-                result = probe(Path(tmp))
+            tmp = Path(tempfile.mkdtemp(prefix="interrupt 空 格 "))
+            try:
+                result = probe(tmp)
+            finally:
+                # Windows may briefly retain the killed server's log handles.
+                for attempt in range(21):
+                    try:
+                        shutil.rmtree(tmp)
+                        break
+                    except PermissionError as error:
+                        if os.name != "nt" or attempt == 20:
+                            raise RuntimeError(f"cleanup failed: {error}") from error
+                        time.sleep(.25)
             report[probe.__name__] = dict(status="PASS", result=result)
         except Exception as exc:
             report[probe.__name__] = dict(status="FAIL", error=repr(exc))

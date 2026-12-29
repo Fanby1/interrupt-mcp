@@ -161,3 +161,41 @@ asyncio.run(Dispatcher(Control(root),Backend()).tick())
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
+
+    async def test_real_runner_offline_delivery(self):
+        from interrupt_v2.runs import Runs, ProcessHost
+        continuation = dict(target=self.target, name="demo.ready", after=0)
+        run = self.store.run_start("real", "demo", {"receipt": "sample"}, continuation)
+        runs = Runs(self.store, ProcessHost())
+        await asyncio.to_thread(runs.reconcile)
+        result = self.home / "runs" / run["run_id"] / "result.json"
+        async with asyncio.timeout(10):
+            while not result.exists():
+                await asyncio.sleep(.05)
+        recovered = Control(self.home)
+        runs = Runs(recovered, ProcessHost())
+        await asyncio.to_thread(runs.reconcile)
+        self.assertEqual(runs.get(run["run_id"])["exit_code"], 0)
+        loop = Dispatcher(recovered, self.backend)
+        await loop.scan()
+        await loop.tick()
+        self.assertEqual(self.status(run["watch_id"]), "completed")
+        self.assertEqual(self.backend.inputs[0]["event"]["payload"], {"receipt": "sample"})
+
+    async def test_never_replay_unknown_launch(self):
+        from interrupt_v2.runs import Runs
+
+        class Host:
+            calls = 0
+
+            def launch(self, run_id, directory):
+                self.calls += 1
+                raise TimeoutError
+
+        run = self.store.run_start("test", "demo", {})
+        host = Host()
+        Runs(self.store, host).reconcile()
+        runs = Runs(Control(self.home), host)
+        runs.reconcile()
+        self.assertEqual(host.calls, 1)
+        self.assertIn(runs.get(run["run_id"])["status"], ("launch_unknown", "launching"))
