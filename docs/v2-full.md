@@ -216,3 +216,16 @@ interrupt --home PROFILE desktop THREAD_ID
 ```
 
 后两条分别打开界面和接回指定 UUID。使用 PROFILE/desktop 保存界面数据，PROFILE/codex 保存 Codex 配置，启动期间持有客户端共享锁。退出应用后再执行升级。该入口不修改 .desktop 文件，不接管旧线程。仅验证过 Linux Desktop 26.1117.41037 的共享 App Server 协议。应用专属 IPC 工具未启用。遇到未知启动参数会拒绝连接，避免意外启动第二个写入者。
+
+## Linux 图形客户端验收记录
+
+用安装候选版本的 Python 在可交互的独立显示器上执行。按[验收步骤](v2-validation.md)输入 warmup gui 并拒绝临时权限或命令。两个命令对应不同 Session 模式，分别选用匹配的候选目录。
+
+```sh
+python experiments/desktop_roundtrip.py --record-home DESKTOP_PROFILE
+python experiments/desktop_roundtrip.py --vscode --record-home IDE_PROFILE
+```
+
+Desktop 使用应用自带的 Codex 和普通 Session。VS Code 需要 enable full --vscode，设置 LAB_CODEX 和 LAB_EXTENSION 为原生程序与扩展目录的绝对路径。当前只接受 ~/.vscode/extensions 下唯一的 openai.chatgpt-*-linux-x64 安装。测试使用一次性配置和回环模型，目标目录仅写入 desktop-probe.json 或 vscode-probe.json。重测开始后原结果失效。
+
+运行 `interrupt --home PROFILE doctor` 查看 clients。verified_in_isolation 表示该客户端在隔离配置中接回原线程并拒绝审批，当前 Codex、适配器、客户端关键文件、系统环境、服务构建和启动模式匹配。检查 VS Code 时会读取整个扩展目录计算摘要。incomplete 表示测试未完成，stale 表示文件或环境变化，unmatched 表示服务或模式不匹配。缺少文件或安装无法识别时可能显示 unavailable。记录不证明实际账号、Desktop IPC、默认启动入口或多个客户端同时共用同一配置已经验收。切换检查即使识别了图形客户端的隔离记录，仍通过 desktop_route_unsupported 或 vscode_route_unsupported 阻止自动替换对应入口。

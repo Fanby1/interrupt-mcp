@@ -249,8 +249,10 @@ async def snapshot(home, action, *, backend=None, approved=None):
     if saved != current:
         blockers.append("plan_changed")
     for client in legacy["clients"]:
-        if client != "terminal" or clients[client]["state"] != "verified_in_isolation":
+        if clients[client]["state"] != "verified_in_isolation":
             blockers.append(client + "_unverified")
+        elif client != "terminal":
+            blockers.append(client + "_route_unsupported")
     if action in ("rehearse", "apply"):
         try:
             registration.plan(home, legacy["entries"]["mcp"], target["python"])

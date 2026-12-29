@@ -41,3 +41,31 @@ class TerminalEvidenceTests(unittest.TestCase):
         self.assertEqual(self.state(), "unmatched")
         (self.home / "terminal-probe.json").write_text("{")
         self.assertEqual(self.state(), "unavailable")
+
+    def test_gui_components_and_running_mode_must_match(self):
+        from unittest.mock import patch
+        import sys
+        extension = self.home / "extension"
+        extension.mkdir()
+        source = extension / "script.js"
+        source.write_text("first")
+        self.enterContext(patch.object(evidence, "gui_files", return_value=[extension]))
+        self.manifest.write_text(json.dumps(dict(codex=str(self.binary), python=sys.executable, vscode=True)))
+        def state():
+            return evidence.report(self.home, self.services, "vscode")["state"]
+
+        before = evidence.begin(self.home, self.binary, "vscode")
+        self.assertEqual(state(), "incomplete")
+        evidence.record(self.home, before, self.binary, "vscode")
+        self.assertEqual(state(), "unmatched")
+        self.services["session"]["vscode"] = True
+        self.assertEqual(state(), "verified_in_isolation")
+        self.assertEqual(self.state(), "untested")
+        self.assertEqual(evidence.report(self.home, self.services, "desktop")["state"], "untested")
+        source.write_text("replacement")
+        self.assertEqual(state(), "stale")
+        before = evidence.begin(self.home, self.binary, "vscode")
+        source.write_text("updated again")
+        with self.assertRaises(ValueError):
+            evidence.record(self.home, before, self.binary, "vscode")
+        self.assertEqual(state(), "incomplete")

@@ -1,4 +1,5 @@
 """Real Linux Desktop or VS Code in a fresh virtual display, isolated profile and local model."""
+import argparse
 import asyncio
 from contextlib import asynccontextmanager, chdir
 from functools import partial
@@ -119,6 +120,29 @@ async def exercise(root, *, ide=False):
 
 
 if __name__ == "__main__":
+    from interrupt_v2 import desktop as adapter, evidence
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--vscode", action="store_true")
+    parser.add_argument("--record-home", type=Path)
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("GUI probes require Python assertions")
+    client = "vscode" if args.vscode else "desktop"
+    binary = adapter.BINARY
+    if args.vscode:
+        binary = Path(os.environ["LAB_CODEX"]).resolve(strict=True)
+        os.environ["LAB_CODEX"] = str(binary)
+        extension = Path(os.environ["LAB_EXTENSION"]).resolve(strict=True)
+        os.environ["LAB_EXTENSION"] = str(extension)
+    if args.record_home:
+        target = args.record_home.resolve()
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        before = evidence.begin(target, binary, client)
+        if args.vscode and extension != evidence.extension_path():
+            parser.error("recording requires the installed VS Code extension")
     with tempfile.TemporaryDirectory(dir=Path.home()) as folder, chdir(folder):
         with patch.dict(os.environ, HOME=folder):
-            asyncio.run(exercise(Path(folder), ide="--vscode" in sys.argv))
+            asyncio.run(exercise(Path(folder), ide=args.vscode))
+    if args.record_home:
+        evidence.record(target, before, binary, client)

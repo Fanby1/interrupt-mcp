@@ -232,3 +232,7 @@ Desktop 26.1117.41037 和自带 Codex 0.171.0-alpha.13 在独立虚拟显示器�
 使用 VS Code 扩展 openai.chatgpt 26.1120.50957 和 Codex 0.180.0-alpha.5.1 实测通过。指定 LAB_CODEX 和 LAB_EXTENSION 为原生可执行文件与已安装扩展目录的绝对路径，在独立显示器运行 `python experiments/desktop_roundtrip.py --vscode`。使用 /usr/share/code/code、独立用户数据目录、复制的扩展和空工作区。首次在 Codex 侧栏发送 `warmup gui`，应用退出后由 Delivery 投递。重启后在侧栏选择唯一的线程（可能显示 New chat），核对 Worker event 和临时标记命令，点击 Deny。
 
 扩展新建线程使用的模型配置不支持 request_permissions，测试改用 exec_command 请求审批。确认 thread/resume 返回原 ID、同一回合的审批收到 decline、原生后端报告用户拒绝、approval-marker 未创建、历史只有原首轮和唯一后台回合、投递完成。该实验只使用本地回环响应，不接管用户现有扩展配置，未覆盖 Windows、macOS 或默认入口切换。
+
+### 图形客户端记录与运行服务核对
+
+Linux 分别以 Desktop 内置 Codex、VS Code 模式的独立 Codex 执行 --record-home 实验。每次完成拒绝审批及回合核对后，在对应目录以 --paused 注册独立 systemd 用户服务。两次 doctor 均仅将对应客户端标为 verified_in_isolation，另外两项为 untested。随后分别 disable full --pause 并移除临时服务。另一次 Desktop 在最终核对前退出，记录保留 pending。单元测试覆盖扩展内容变化、重测中途更新、运行模式不明和已验证客户端仍不能自动切换默认入口。

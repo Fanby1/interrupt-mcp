@@ -168,7 +168,7 @@ async def serve(home, binary):
                     return dict(interactive, vscode=vscode) if method == "interactive" else info
                 if method == "health":
                     return dict(state="ready", backend=info["backend"], service_pid=os.getpid(), pid=proc.pid, python=sys.executable,
-                                implementation=build["implementation"], codex_sha256=build["codex"])
+                                implementation=build["implementation"], codex_sha256=build["codex"], vscode=vscode)
                 raise ValueError("unknown method")
 
             async with gateway(info) as interactive, listen(home, "session", handle):

@@ -31,8 +31,8 @@ async def doctor(home, mode="full"):
                   writable=os.access(home, os.W_OK), tools={name: bool(shutil.which(name)) for name in tools},
                   client_route="unverified", approval_route="unverified",
                   goal_activation="blocked_no_conditional_update", services=await status(home))
-    report["clients"] = {"terminal": await asyncio.to_thread(evidence.report, home, report["services"]),
-                         "vscode": {"state": "unverified"}, "desktop": {"state": "unverified"}}
+    report["clients"] = {name: await asyncio.to_thread(evidence.report, home, report["services"], name)
+                         for name in evidence.TESTS}
     if os.name == "posix":
         report["private"] = home.stat().st_uid == os.getuid() and not home.stat().st_mode & 0o077
     if report["services"]["session"]["state"] == "ready":

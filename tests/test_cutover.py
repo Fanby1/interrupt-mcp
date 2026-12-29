@@ -76,6 +76,10 @@ class CutoverTests(unittest.IsolatedAsyncioTestCase):
         result = await cutover.assess(self.home, "prepare")
         self.assertEqual(result["blockers"], ["desktop_unverified", "pending", "busy_threads"])
         self.assertEqual(desktop.read_text(), "Exec=codex-desktop-shared")
+        self.clients["desktop"]["state"] = "verified_in_isolation"
+        self.inventory.return_value = {"blockers": []}
+        result = await cutover.assess(self.home, "check")
+        self.assertEqual(result["blockers"], ["desktop_route_unsupported"])
 
     async def test_unknown_registration_cannot_create_plan(self):
         self.config.write_text(self.config.read_text() + '\nenv={secret="private-value"}')
