@@ -51,6 +51,7 @@ jobs:
           os.environ["LAB_WHEEL"] = str(wheel.resolve())
           previous, = pathlib.Path("lab-previous").glob("interrupt_mcp-*.whl")
           os.environ["LAB_PREVIOUS"] = str(previous.resolve())
+          subprocess.run([sys.executable, "experiments/crash_pair.py"], check=True, timeout=300)
           subprocess.run([sys.executable, "experiments/probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/session_probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/approval_probe.py"], check=True)

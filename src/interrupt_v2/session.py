@@ -167,7 +167,7 @@ async def serve(home, binary):
                             raise ValueError("provider profile changed")
                     return dict(interactive, vscode=vscode) if method == "interactive" else info
                 if method == "health":
-                    return dict(state="ready", backend=info["backend"], pid=proc.pid, python=sys.executable,
+                    return dict(state="ready", backend=info["backend"], service_pid=os.getpid(), pid=proc.pid, python=sys.executable,
                                 implementation=build["implementation"], codex_sha256=build["codex"])
                 raise ValueError("unknown method")
 

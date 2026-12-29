@@ -1,6 +1,7 @@
 """Delivery service lifecycle, independent of Session availability."""
 import asyncio
 import logging
+import os
 import sys
 
 from .control import Control
@@ -22,7 +23,8 @@ class Delivery:
 
     async def handle(self, method, params):
         if method == "health":
-            return {"implementation": self.implementation, "python": sys.executable, "state": "ready" if self.ready else "recovering",
+            return {"implementation": self.implementation, "python": sys.executable,
+                    "service_pid": os.getpid(), "state": "ready" if self.ready else "recovering",
                     "degraded": dict(list(self.dispatch.degraded.items())[:20]), "actions": ["notify"],
                     "last_scan": self.dispatch.last_scan, "inflight": len(self.dispatch.inflight),
                     **await database_call(self.store.inventory)}
