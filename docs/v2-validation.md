@@ -112,3 +112,17 @@ Linux 本机 Codex 0.180.0-alpha.5.1 还通过了 `python experiments/unattended
 ## 三平台终端实测
 
 [三平台原生终端实验](https://github.com/Fanby1/interrupt-mcp/actions/runs/52496438785) 使用 Codex 0.180.0，Linux 和 macOS 用 pexpect，Windows 用 pywinpty 2.0.15 驱动 ConPTY。三端日志均确认创建线程、完成首轮、退出后由 Delivery 投递、终端接回显示待审批命令、Esc 取消后只新增一个中断回合。独立协议客户端的 decline 路径也在三端通过。模型为回环固定应答。此结果只覆盖对应的测试版本和启动模式。使用 [本机终端验证](v2-full.md#在本机记录终端验证结果) 核对实际安装。
+
+## 真实服务同时异常退出
+
+[首次强停实验](https://github.com/Fanby1/interrupt-mcp/actions/runs/52498456997) 中 Windows Worker 写入事件成功，但原计划任务的失败重试策略在 145 秒内未恢复两个服务。调整为登录启动并每分钟触发一次，已运行时跳过重复启动。只应用于常驻的两个服务。
+
+[修复后三平台复测](https://github.com/Fanby1/interrupt-mcp/actions/runs/52499344219) 使用 `experiments/crash_pair.py`，以 LAB_CODEX 指定原生可执行文件。实验自行创建临时私有目录并注册实际服务，核对服务 PID、命令行、临时目录和后端父进程，再强停 Session 和 Delivery。在管理端点重新发布前，独立 Worker 写入事件并退出。服务自动恢复后核对后端身份、旧进程退出、维护暂停、原请求重试、Worker 完成证据和唯一排队投递，最后取消测试订阅并卸载测试服务。
+
+| 平台 | 从强停到确认恢复的单次耗时 |
+|---|---:|
+| Ubuntu | 3.69 秒 |
+| macOS | 8.31 秒 |
+| Windows | 58.55 秒 |
+
+本次使用合成目标，投递保持暂停，未向模型发送消息。耗时包含检查轮询和任务结果核对，不能作为恢复时间上限。机器断电、重启和注销后保活不在此次实验范围内。

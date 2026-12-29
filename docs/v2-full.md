@@ -142,3 +142,5 @@ interrupt --home PROFILE doctor --mode full
 Delivery 报告 recovering 时仅接受健康检查。它先核对已发起任务的证据，启动文件监听或降级为轮询，再完成首次订阅补扫。随后恢复排队任务与新的请求。可使用 `status` 检查 gate、last_scan 和 degraded。暂停状态跨进程重启保留。
 
 在 `runs list` 中，running 需要 Runner 与 Worker 的进程身份和创建时间都匹配。进程退出但结果尚未写入时可能短暂报告 unknown 和 awaiting_result，稍后会复查。身份冲突、无法确认启动或结果状态与退出码矛盾时，保留任务目录和日志，不会因缺少可靠证据而自动重跑。不要仅凭旧 PID 终止进程。
+
+Windows 的两个常驻计划任务采用当前用户登录触发和每分钟一次的重复触发。实例已运行时系统忽略重复启动。若只在任务管理器中结束服务进程，它可能在下一次触发时恢复。需要停用时请使用 `interrupt --home PROFILE disable full` 并检查返回状态。一次性 Worker 不使用周期触发。已按早期实验版本注册的任务需在安全维护窗口重新注册，更新代码本身不会重写已有任务。
