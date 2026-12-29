@@ -136,7 +136,7 @@ def serve(home, full=False):
 
         @server.tool()
         async def watch_get(watch_id: str) -> dict[str, Any]:
-            """Read delivery state and evidence for a watch."""
+            """Read delivery state. If action_required is set, reconnect to the original thread for human input."""
             return await call(home, "delivery", "watch_get", watch_id=watch_id)
 
         @server.tool()

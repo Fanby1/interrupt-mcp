@@ -34,6 +34,9 @@ class Receipt:
     state: str = "running"
 
 
+WAITING = ("waiting_on_approval", "waiting_on_input")
+
+
 class Dispatcher:
     def __init__(self, store, backend):
         self.store = store
@@ -121,6 +124,8 @@ class Dispatcher:
             await move("uncertain", reason="active_turn_changed")
         elif item["mode"] == "steer":
             await move("accepted", turn=receipt.turn_id)
+        elif receipt.state in WAITING:
+            await move("tracking", reason=receipt.state, turn=receipt.turn_id, delay=5)
         elif receipt.state == "running":
             await move("tracking", turn=receipt.turn_id, delay=2)
         elif receipt.state in ("completed", "failed"):
@@ -158,7 +163,7 @@ class Dispatcher:
             else:
                 turn = receipt.turn_id
                 status = "accepted" if item["mode"] == "steer" else {
-                    "running": "tracking", "completed": "completed", "failed": "turn_failed"
+                    "running": "tracking", **dict.fromkeys(WAITING, "tracking"), "completed": "completed", "failed": "turn_failed"
                 }.get(receipt.state, "uncertain")
         else:
             raise ValueError("unknown delivery decision")

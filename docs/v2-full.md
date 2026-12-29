@@ -119,3 +119,9 @@ Session 从原配置读取当前选中的提供商。凭据通过子进程环境
 rehearsed_idle 只描述锁内复查结果。命令结束后旧入口会重新接收工作。已在运行的旧 MCP 进程未加载新增的目录锁，正式切换前仍需退出这些旧客户端并在锁内重新核对。外部自行启动的进程和绕过路由的直接连接不受保护。不得根据一次演练自动停用旧服务。
 
 `interrupt preflight --receipts` 会额外查询默认 v1 后端的回合历史，在内存中按线程与回合 ID 精确匹配。只输出状态计数，不记录消息内容。每次最多核对 50 条，每条最多查询 15 页、每页 10 轮。interrupted 或 failed 表示已接收但未正常完成，不能据此推断没有副作用。unknown 表示未找到或状态无法识别，uninspected 包括其他后端、无回合 ID 或超出核对上限的记录。诊断不会重发、清除订阅或激活 Goal，已有回执仍须核对。
+
+### 后台回合等待人工处理
+
+`status` 的 delivery.action_required 汇总等待审批和等待输入的投递。用 `deliveries list` 查看优先列出的待处理记录，按 thread_id 在原客户端接回，或使用同一 profile 的 `connect resume THREAD_ID`。核实命令、工作目录和权限后自行决定。后台不会代为批准。若已有交互客户端持有线程，请在该客户端处理。
+
+`watch_get` 和 `deliveries inspect ID` 保持 tracking 状态，并在后端报告等待时附带 action_required，值为 waiting_on_approval 或 waiting_on_input。等待不算投递失败，不会重复发送。completed 仅表示回合正常结束，拒绝命令后模型也可以正常结束回合。已追加到现有回合的 steer 仅跟踪至 accepted。

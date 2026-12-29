@@ -50,4 +50,5 @@ jobs:
           subprocess.run([sys.executable, "experiments/probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/session_probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/approval_probe.py"], check=True)
+          subprocess.run([sys.executable, "experiments/unattended_probe.py"], check=True, timeout=95)
           subprocess.run([sys.executable, "experiments/install_pair.py"], check=True)

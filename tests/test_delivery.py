@@ -324,3 +324,31 @@ asyncio.run(Dispatcher(Control(root),Backend()).tick())
         self.assertEqual(self.status(old), "abandoned")
         self.assertEqual(self.status(next_watch), "completed")
         self.assertEqual([r["event"]["name"] for r in self.backend.inputs], ["b"])
+
+    async def test_human_wait_survives_restart_without_attempt_growth(self):
+        self.backend.state = "waiting_on_approval"
+        watch = self.watch("wait")
+        self.emit("ready")
+        await self.dispatch.scan()
+        await self.dispatch.tick()
+        state = self.store.watch_get(watch)
+        key = state["delivery_id"]
+        self.assertEqual(state["action_required"], "waiting_on_approval")
+        self.assertEqual(self.store.inventory()["action_required"], {"waiting_on_approval": 1})
+        self.assertEqual(self.store.listing("deliveries")["items"][0]["action_required"], "waiting_on_approval")
+        self.assertEqual(self.store.watch_cancel(watch)["status"], "too_late")
+        attempts = self.store.delivery(key)["attempts"]
+        for phase in ("waiting_on_approval", "waiting_on_input", "completed"):
+            self.backend.state = phase
+            with self.store.transaction() as db:
+                db.execute("UPDATE deliveries SET due=0")
+            await Dispatcher(Control(self.home), self.backend).tick()
+            record = self.store.delivery(key)
+            self.assertEqual(record["failures"], 0)
+            if phase == "waiting_on_approval":
+                self.assertEqual(record["attempts"], attempts)
+            if phase != "completed":
+                self.assertEqual(record["action_required"], phase)
+        self.assertFalse(self.store.inventory()["action_required"])
+        self.assertEqual(self.status(watch), "completed")
+        self.assertEqual(len(self.backend.inputs), 1)

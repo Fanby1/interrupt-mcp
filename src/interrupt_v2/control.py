@@ -39,6 +39,15 @@ CREATE TABLE runs(
  exit_code INTEGER, last_error TEXT);
 PRAGMA user_version=1;
 """
+
+
+def public_progress(row):
+    if row.get("status") == "tracking" and row.get("last_error") in ("waiting_on_approval", "waiting_on_input"):
+        row["action_required"] = row["last_error"]
+        row["last_error"] = None
+    return row
+
+
 OPEN = "('queued','submitting','reconciling','tracking','uncertain','blocked')"
 
 
@@ -93,15 +102,24 @@ class Control:
                     f"SELECT status,count(*) FROM {table} WHERE {clause} GROUP BY status"))
             oldest = db.execute(f"""SELECT min(created) FROM watches
                                   WHERE status='waiting' OR status IN {OPEN}""").fetchone()[0]
-            return {"gate": self.gate(db), "pending": totals, "idle": not any(totals.values()),
+            attention = dict(db.execute("""SELECT last_error,count(*) FROM deliveries
+                WHERE status='tracking' AND last_error IN ('waiting_on_approval','waiting_on_input')
+                GROUP BY last_error"""))
+            return {"action_required": attention, "gate": self.gate(db), "pending": totals, "idle": not any(totals.values()),
                     "oldest_pending_at": oldest}
 
     def listing(self, table, limit=100):
         if table not in ("runs", "watches", "deliveries") or not 1 <= limit <= 100:
             raise ValueError("invalid inventory query")
+        query = f"SELECT * FROM {table} ORDER BY rowid DESC LIMIT ?"
+        if table == "deliveries":
+            query = """SELECT d.*, b.thread_id FROM deliveries d JOIN bindings b USING(binding_id)
+                       ORDER BY CASE WHEN d.status='tracking' AND
+                           d.last_error IN ('waiting_on_approval','waiting_on_input') THEN 0 ELSE 1 END,
+                           d.position DESC LIMIT ?"""
         with self.transaction(False) as db:
-            return {"items": [{k: row[k] for k in row.keys() if k not in ("spec", "prompt")}
-                              for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid DESC LIMIT ?", (limit,))]}
+            return {"items": [public_progress({k: row[k] for k in row.keys() if k not in ("spec", "prompt")})
+                              for row in db.execute(query, (limit,))]}
 
     @contextmanager
     def transaction(self, write=True):
@@ -178,8 +196,8 @@ class Control:
 
     def watch_get(self, watch_id):
         with self.transaction(False) as db:
-            return one(db, """SELECT w.*,d.turn_id,d.last_error,d.seq FROM watches w
-                       LEFT JOIN deliveries d USING(delivery_id) WHERE watch_id=?""", (watch_id,))
+            return public_progress(one(db, """SELECT w.*,d.turn_id,d.last_error,d.seq FROM watches w
+                       LEFT JOIN deliveries d USING(delivery_id) WHERE watch_id=?""", (watch_id,)))
 
     def watch_cancel(self, watch_id):
         with self.transaction() as db:
@@ -247,10 +265,17 @@ class Control:
         with self.transaction() as db:
             if status == "submitting" and self.gate(db) == "paused":
                 return False
+            waiting = status == "tracking" and reason in ("waiting_on_approval", "waiting_on_input")
+            if (status == item["status"] == "tracking" and reason == item.get("last_error")
+                    and (waiting or reason is None) and turn == item.get("turn_id")):
+                # A long approval wait should not append a new attempt on each poll.
+                return bool(db.execute("""UPDATE deliveries SET due=? WHERE delivery_id=?
+                    AND status='tracking' AND last_error IS ? AND turn_id=?""",
+                    (time.time()+delay, key, reason, turn)).rowcount)
             changed = db.execute("""UPDATE deliveries SET status=?,last_error=?,due=?,
                 failures=?,mode=coalesce(?,mode),expected_turn=CASE WHEN ?='submitting' THEN ? ELSE expected_turn END,turn_id=coalesce(?,turn_id)
                 WHERE delivery_id=? AND status=?""",
-                (status, reason, time.time()+delay, item["failures"]+1 if reason else 0,
+                (status, reason, time.time()+delay, item["failures"]+1 if reason and not waiting else 0,
                  mode, status, expected, turn, key, item["status"])).rowcount
             if changed:
                 db.execute("UPDATE watches SET status=? WHERE delivery_id=?", (status, key))
@@ -263,6 +288,7 @@ class Control:
                 (SELECT max(rowid) FROM attempts WHERE delivery_id=d.delivery_id) AS revision
                 FROM deliveries d JOIN bindings b USING(binding_id) WHERE d.delivery_id=?""", (delivery_id,))
             if not internal:
+                public_progress(row)
                 row.pop("prompt")
                 row.pop("account_ref")
                 row["attempts"] = [dict(r) for r in db.execute("""SELECT rowid AS revision,stage,created,reason

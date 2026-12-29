@@ -245,5 +245,10 @@ class Backend:
                         for part in entry["content"]):
                     state = {"inProgress": "running", "completed": "completed",
                              "interrupted": "failed", "failed": "failed"}.get(turn["status"], "unknown")
+                    flags = history["thread"].get("status", {}).get("activeFlags", [])
+                    if state == "running" and "waitingOnApproval" in flags:
+                        state = "waiting_on_approval"
+                    elif state == "running" and "waitingOnUserInput" in flags:
+                        state = "waiting_on_input"
                     matches.append(Receipt(turn["id"], state))
             return matches[0] if len(matches) == 1 else None
