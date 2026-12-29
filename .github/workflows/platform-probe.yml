@@ -43,7 +43,7 @@ jobs:
       - name: Run isolated probes
         shell: python
         run: |
-          import os, pathlib, subprocess, sys
+          import os, pathlib, subprocess, sys, tempfile
           name = "codex.exe" if os.name == "nt" else "codex"
           binary, = pathlib.Path("lab-tools").glob("**/vendor/*/bin/" + name)
           os.environ["LAB_CODEX"] = str(binary.resolve())
@@ -55,5 +55,18 @@ jobs:
           subprocess.run([sys.executable, "experiments/session_probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/approval_probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/unattended_probe.py"], check=True, timeout=95)
-          subprocess.run([sys.executable, "experiments/unattended_probe.py", "--tui"], check=True, timeout=110)
+          with tempfile.TemporaryDirectory(dir=pathlib.Path.home()) as profile:
+              subprocess.run([sys.executable, "experiments/unattended_probe.py", "--tui",
+                              "--record-home", profile], check=True, timeout=110)
+              def cli(*args):
+                  return subprocess.check_output([sys.executable, "-Im", "interrupt_v2.cli",
+                                                  "--home", profile, *args])
+              import json
+              cli("enable", "full", "--codex", str(binary.resolve()))
+              try:
+                  result = json.loads(cli("doctor", "--mode", "full"))
+                  assert result["clients"]["terminal"]["state"] == "verified_in_isolation"
+                  print("PASS: doctor matched isolated terminal evidence to registered services")
+              finally:
+                  assert json.loads(cli("disable", "full"))["disabled"]
           subprocess.run([sys.executable, "experiments/install_pair.py"], check=True)
