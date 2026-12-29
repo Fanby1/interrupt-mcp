@@ -13,6 +13,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
 from .dispatch import Receipt, WrongTarget
+from . import provider
 from .owner import owner
 from .rpc import call, listen
 from .runner import save
@@ -85,15 +86,16 @@ async def serve(home, binary):
             url = f"ws://127.0.0.1:{sock.getsockname()[1]}"
         token = secrets.token_urlsafe(48)
         info = dict(url=url, token=token, backend=json.loads(identity.read_text()))
+        overrides, credentials, info["provider"] = provider.prepare(home)
         job = windows_session_job() if os.name == "nt" else None
         mcp_args = ["-I", "-m", "interrupt_v2.cli", "--home", str(home), "mcp", "--mode", "full"]
         proc = await asyncio.create_subprocess_exec(
-            str(Path(binary).resolve(strict=True)),
+            str(Path(binary).resolve(strict=True)), *overrides,
             "-c", "mcp_servers.interrupt.command=" + json.dumps(sys.executable, ensure_ascii=False),
             "-c", "mcp_servers.interrupt.args=" + json.dumps(mcp_args, ensure_ascii=False),
             "app-server", "--listen", url,
             "--ws-auth", "capability-token", "--ws-token-sha256", hashlib.sha256(token.encode()).hexdigest(),
-            "--disable", "plugins", env=dict(os.environ, CODEX_HOME=str(profile)),
+            "--disable", "plugins", env=dict(os.environ, **credentials, CODEX_HOME=str(profile)),
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
         try:
             if job is not None:
@@ -123,7 +125,14 @@ async def serve(home, binary):
                         raise
 
             async def handle(method, params):
-                if method == "connect":
+                if method in ("connect", "maintenance_inspect"):
+                    if method == "connect" and info["provider"]:
+                        try:
+                            _, _, active = await asyncio.to_thread(provider.prepare, home)
+                        except (OSError, KeyError, ValueError) as exc:
+                            raise ValueError("provider configuration unavailable or changed") from exc
+                        if active != info["provider"]:
+                            raise ValueError("provider profile changed")
                     return info
                 if method == "health":
                     return dict(state="ready", backend=info["backend"], pid=proc.pid, python=sys.executable)
@@ -146,21 +155,17 @@ class Backend:
 
     @asynccontextmanager
     async def verified(self, thread, item=None):
-        info = await call(self.home, "session", "connect")
+        try:
+            info = await call(self.home, "session", "connect")
+        except RuntimeError as exc:
+            raise WrongTarget from exc
         async with connection(info) as client:
             try:
-                sessions = await client.request("accountSession/list", refreshWorkspaceMetadata=False)
-                active = [s for s in sessions["sessions"] if s["isActive"]]
-                if len(active) != 1:
-                    raise WrongTarget
-                user, workspace = active[0].get("userId"), active[0].get("selectedWorkspaceAccountId")
-                if not user or not workspace:
-                    raise WrongTarget
-                account = hashlib.sha256(json.dumps([user, workspace]).encode()).hexdigest()
+                target = (await client.request("thread/read", threadId=thread, includeTurns=False))["thread"]
+                account = await provider.identity(client, info, target)
                 identity = (info["backend"], account, thread)
                 if item and identity != (item["backend_id"], item["account_ref"], item["thread_id"]):
                     raise WrongTarget
-                target = (await client.request("thread/read", threadId=thread, includeTurns=False))["thread"]
                 if target["id"] != thread:
                     raise WrongTarget
             except ProtocolError as exc:

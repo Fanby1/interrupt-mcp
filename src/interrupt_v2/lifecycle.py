@@ -94,7 +94,12 @@ async def disable(home, mode):
 async def check_threads(home):
     from .session import connection
     async with asyncio.timeout(12):
-        info = await call(home, "session", "connect")
+        try:
+            info = await call(home, "session", "connect")
+        except RuntimeError as exc:
+            if "provider" not in str(exc):
+                raise
+            info = await call(home, "session", "maintenance_inspect")
         async with connection(info) as client:
             page = await client.request("thread/loaded/list")
             if page.get("nextCursor"):

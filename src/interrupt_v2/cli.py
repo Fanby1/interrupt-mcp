@@ -17,6 +17,7 @@ def main():
     commands.add_parser("session").add_argument("--codex", required=True)
     commands.add_parser("delivery")
     commands.add_parser("bridge")
+    commands.add_parser("provider").add_argument("--config", required=True)
     commands.add_parser("connect").add_argument("args", nargs=argparse.REMAINDER)
     commands.add_parser("bind").add_argument("thread_id")
     commands.add_parser("status").add_argument("--json", action="store_true")
@@ -52,6 +53,11 @@ def main():
     elif args.command == "mcp":
         from .local import serve
         serve(home, full=args.mode == "full")
+    elif args.command == "provider":
+        from .provider import configure
+        from .owner import owner
+        with owner(home, "installer"), owner(home, "session"):
+            print(json.dumps(configure(home, args.config)))
     elif args.command == "bridge":
         from .client import bridge
         asyncio.run(bridge(home))

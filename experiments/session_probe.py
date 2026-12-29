@@ -20,6 +20,11 @@ async def probe(home):
                 thread = (await first.request("thread/start", ephemeral=True))["thread"]["id"]
                 assert thread in (await second.request("thread/loaded/list"))["data"]
                 assert not (await first.request("accountSession/list", refreshWorkspaceMetadata=False))["sessions"]
+            if info["provider"]:
+                identity = await session.Backend(home).verify(thread)
+                assert identity[1].startswith("profile:") and identity[2] == thread
+                print("PASS: native App Server verified selected provider and thread")
+                return
             try:
                 await session.Backend(home).verify(thread)
             except session.WrongTarget:
@@ -32,4 +37,19 @@ async def probe(home):
 
 
 with tempfile.TemporaryDirectory(prefix="v2-session-") as folder:
+    asyncio.run(probe(Path(folder)))
+
+# A synthetic endpoint tests provider selection without credentials or model calls.
+with tempfile.TemporaryDirectory(prefix="v2-provider-") as folder:
+    from interrupt_v2 import provider
+    selected = Path(folder) / "test.toml"
+    selected.write_text("""
+model_provider = "fixture"
+model = "fixture"
+[model_providers.fixture]
+name = "fixture"
+base_url = "https://provider.invalid/v1"
+experimental_bearer_token = "fixture-only"
+""", encoding="utf8")
+    provider.configure(Path(folder), selected)
     asyncio.run(probe(Path(folder)))

@@ -38,10 +38,14 @@ async def doctor(home, mode="full"):
             async with asyncio.timeout(6):
                 info = await call(home, "session", "connect")
                 async with connection(info) as client:
-                    sessions = await client.request("accountSession/list", refreshWorkspaceMetadata=False)
-                    active = [a for a in sessions["sessions"] if a["isActive"]]
-                    report["account_identifiable"] = bool(len(active) == 1 and active[0].get("userId")
-                                                          and active[0].get("selectedWorkspaceAccountId"))
+                    from .provider import identity, WrongTarget
+                    report["identity_source"] = "provider_profile" if info.get("provider") else "chatgpt"
+                    try:
+                        await identity(client, info)
+                        report["binding_available"] = True
+                    except WrongTarget:
+                        report["binding_available"] = False
+                    report["account_identifiable"] = not info.get("provider") and report["binding_available"]
                     threads = await client.request("thread/loaded/list")
                     report["loaded_threads"] = len(threads["data"])
                     report["additional_threads"] = bool(threads.get("nextCursor"))
