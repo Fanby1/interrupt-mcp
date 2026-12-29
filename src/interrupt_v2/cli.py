@@ -34,7 +34,7 @@ def main():
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     if args.command == "init":
         print(json.dumps({"home": str(home), "mode": "local",
-                          "mcp": [sys.executable, "-m", "interrupt_v2.cli", "mcp"]}))
+                          "mcp": [sys.executable, "-m", "interrupt_v2.cli", "--home", str(home), "mcp"]}))
     elif args.command == "mcp":
         from .local import serve
         serve(home, full=args.mode == "full")

@@ -107,6 +107,12 @@ class Runs:
                 status, code, error = self._evidence(run)
             except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
                 status, code, error = "launch_unknown", None, type(exc).__name__
+            if status in ("completed", "failed", "cancelled", "launch_failed") and hasattr(self.host, "release"):
+                try:
+                    self.host.release(run["run_id"])
+                except (OSError, subprocess.SubprocessError) as exc:
+                    # Keep the result on disk and retry native cleanup before declaring idle.
+                    status, error = "unknown", "release_" + type(exc).__name__
             if (status, code, error) == (run["status"], run["exit_code"], run["last_error"]):
                 continue
             with self.store.transaction() as db:

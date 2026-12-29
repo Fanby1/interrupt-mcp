@@ -1,7 +1,6 @@
 """Manage an isolated user service pair. Never edit existing Codex routes."""
 import asyncio
 import json
-import os
 from pathlib import Path
 import sys
 import time
@@ -52,7 +51,8 @@ async def install(home, binary):
         except BaseException:
             await remove_registered(home, state, native)
             raise
-        return {"services": state["installed"], "route": "isolated",
+        inventory = await call(home, "delivery", "health")
+        return {"gate": inventory["gate"], "services": state["installed"], "route": "isolated",
                 "client_verified": False, "goal_activation": False}
 
 
