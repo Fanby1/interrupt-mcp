@@ -32,6 +32,8 @@ def invocation(home, role, binary):
 
 
 async def install(home, binary):
+    from .session import isolated_profile
+    isolated_profile(home)
     manifest = home / "services.json"
     binary = str(Path(binary).resolve(strict=True))
     native = Native(home)

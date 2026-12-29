@@ -1,5 +1,15 @@
 # interrupt-mcp
 
+## v2 跨平台实验分支
+
+- [Local](docs/v2-local.md) 适合当前会话等待任务，零常驻服务。
+- [Full](docs/v2-full.md) 使用 Session 和 Delivery 两个用户服务，支持受管任务、一次性订阅和显式第三方 Responses 提供商。当前仅支持通知。
+- [架构设计](docs/v2-architecture.md) 和 [验证记录](docs/v2-validation.md) 列出平台差异与正式切换条件。
+
+试用请创建独立环境和数据目录。保留正在使用的旧配置、旧服务和任务，切勿覆盖安装。
+
+## 以下为 v1 Linux 使用说明
+
 interrupt-mcp 是一个供 Codex 使用的 Linux 本地 MCP 服务。Codex 可以启动工作进程，等待其事件，也可以在事件到达时恢复指定线程中已暂停的 Goal。进程在需要时发出自定义事件，例如构建完成时发出 `build.finished`，或在缺少输入时发出 `review.requested` 并附上具体问题。Linux 内核唤醒等待方，AI 根据事件和原对话决定下一步操作，必要时向用户提问。
 
 ## 安装

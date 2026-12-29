@@ -33,3 +33,18 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         client.request.return_value = {"data": [], "nextCursor": "again"}
         with self.assertRaisesRegex(ValueError, "cursor"):
             await inspect_threads(client)
+
+    def test_foreign_profile_is_never_adopted(self):
+        from unittest.mock import patch
+        from interrupt_v2.session import isolated_profile
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        profile = root / "codex"
+        with patch.dict("os.environ", CODEX_HOME=str(profile)):
+            with self.assertRaisesRegex(ValueError, "existing Codex"):
+                isolated_profile(root)
+        self.assertFalse(profile.exists())
+        profile.mkdir()
+        (profile / "config.toml").touch()
+        with self.assertRaisesRegex(ValueError, "nonempty"):
+            isolated_profile(root)
+        self.assertFalse((profile / "interrupt-id.json").exists())

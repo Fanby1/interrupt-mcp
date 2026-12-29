@@ -20,7 +20,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             systemd_quote("a\nExecStart=bad")
 
     async def test_failed_second_service_rolls_back_registration(self):
-        binary = self.home / "codex"
+        binary = self.home / "codex-test-binary"
         binary.touch()
         with patch.object(lifecycle, "Native") as native, patch.object(
                 lifecycle, "ready", AsyncMock(side_effect=[{}, TimeoutError])):

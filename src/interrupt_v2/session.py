@@ -71,13 +71,30 @@ def windows_session_job():
     return job
 
 
+def isolated_profile(home):
+    profile = home.resolve() / "codex"
+    existing = {Path.home() / ".codex"}
+    if os.environ.get("CODEX_HOME"):
+        existing.add(Path(os.environ["CODEX_HOME"]).expanduser())
+    if profile.is_symlink() or profile.resolve() != profile or (profile.exists() and not profile.is_dir()):
+        raise ValueError("invalid Codex profile")
+    for other in existing:
+        prior = other.resolve()
+        if profile.is_relative_to(prior) or prior.is_relative_to(profile):
+            raise ValueError("choose a profile outside the existing Codex home")
+    identity = profile / "interrupt-id.json"
+    if identity.is_symlink():
+        raise ValueError("invalid backend identity path")
+    if profile.exists() and not identity.is_file() and any(profile.iterdir()):
+        raise ValueError("refusing to adopt a nonempty Codex home")
+    return profile
+
+
 async def serve(home, binary):
     home = home.resolve()
     with owner(home, "session"):
-        profile = home / "codex"
+        profile = isolated_profile(home)
         profile.mkdir(mode=0o700, exist_ok=True)
-        if profile.is_symlink() or profile.resolve() != profile:
-            raise ValueError("invalid Codex profile")
         identity = profile / "interrupt-id.json"
         if not identity.exists():
             save(identity, secrets.token_hex(24))
