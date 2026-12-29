@@ -27,7 +27,7 @@ async def exercise(home):
             from interrupt_v2.runner import save
             first = await cli("stage", os.environ["LAB_PREVIOUS"])
             save(home / "active.json", {"python": first["python"]})
-        result = await cli("enable", "full", "--codex", os.environ["LAB_CODEX"])
+        result = await cli("enable", "full", "--vscode", "--codex", os.environ["LAB_CODEX"])
         assert result["route"] == "isolated"
         status = await cli("status", "--json")
         report = await cli("doctor", "--mode", "full")

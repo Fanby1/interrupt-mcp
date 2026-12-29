@@ -34,11 +34,12 @@ class Client:
 
 
 @asynccontextmanager
-async def bridge(home, ide=False):
+async def bridge(home, ide=False, vscode=False):
     cmd = [sys.executable, "-I", "-m", "interrupt_v2.cli", "--home", str(home), "bridge"]
     if ide:
         binary = Path(sysconfig.get_path("scripts")) / ("interrupt-codex.exe" if os.name == "nt" else "interrupt-codex")
-        cmd = [str(binary), "app-server", "--analytics-default-enabled"]
+        flags = ["-c", "features.code_mode_host=true", "-c", "features.windows_sandbox_service=true"]
+        cmd = [str(binary), *(flags if vscode else []), "app-server", "--analytics-default-enabled"]
     proc = await asyncio.create_subprocess_exec(
         *cmd, env=dict(os.environ, INTERRUPT_V2_HOME=str(home)),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=32 * 1024 * 1024)
@@ -72,7 +73,7 @@ async def probe(home):
             return result.get("structuredContent") or json.loads(result["content"][0]["text"])
 
         run = await tool(first, "run_start", job="demo", params={"receipt": 82}, request_id="bridge")
-        async with bridge(home, ide=True) as second:
+        async with bridge(home, ide=True, vscode=True) as second:
             from interrupt_v2.owner import owner
             try:
                 with owner(home, "installer"):

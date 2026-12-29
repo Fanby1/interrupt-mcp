@@ -85,3 +85,7 @@ Linux 本机 Codex 0.180.0-alpha.5.1 与第三方 Responses 提供商已通过�
 ## 交互审批归属
 
 Linux 原生 App Server 在两个连接同时接回同一线程时会向两边发送审批。新版增加交互网关。手动设置 LAB_CODEX 指向原生可执行文件后运行 `python experiments/approval_probe.py`。使用本地 Responses 固定应答与真实 App Server，两个独立协议客户端分别走 bridge 和 IDE 启动器。检查并发接回被拒、只有原连接收到匹配线程与回合的命令审批、拒绝后未生成标记文件、原连接退出后另一端可以接回。该实验不代表真实图形客户端已经验证。
+
+## Linux VS Code 接入
+
+VS Code 1.148.0 与 openai.chatgpt 26.1120.50957 在 Xvfb 中通过实际扩展宿主测试。安装 v2 包后，设置 LAB_CODEX 为原生 CLI 的绝对路径，在测试环境执行 `xvfb-run -a python experiments/vscode_probe.py`。脚本复制本机 Linux x64 扩展至临时目录，使用独立 HOME、用户设置、空工作区和 Codex 数据目录。只记录成功返回的方法名。已验证 initialize、account/read、config/read 和 thread/list。调用新建聊天命令尚未产生 thread/start，未证明编辑器内的真实回合、审批或重新接回。CI 单独验证同一组启动参数经系统服务安装与升级后的行为。

@@ -105,6 +105,11 @@ async def serve(home, binary):
         token = secrets.token_urlsafe(48)
         info = dict(url=url, token=token, backend=json.loads(identity.read_text()))
         overrides, credentials, info["provider"] = provider.prepare(home)
+        manifest = home / "services.json"
+        vscode = manifest.exists() and json.loads(manifest.read_text(encoding="utf8")).get("vscode") is True
+        if vscode:
+            from .client import VSCODE_ARGS
+            overrides = [*overrides, *VSCODE_ARGS]
         job = windows_session_job() if os.name == "nt" else None
         mcp_args = ["-I", "-m", "interrupt_v2.cli", "--home", str(home), "mcp", "--mode", "full"]
         proc = await asyncio.create_subprocess_exec(
@@ -151,7 +156,7 @@ async def serve(home, binary):
                             raise ValueError("provider configuration unavailable or changed") from exc
                         if active != info["provider"]:
                             raise ValueError("provider profile changed")
-                    return interactive if method == "interactive" else info
+                    return dict(interactive, vscode=vscode) if method == "interactive" else info
                 if method == "health":
                     return dict(state="ready", backend=info["backend"], pid=proc.pid, python=sys.executable)
                 raise ValueError("unknown method")

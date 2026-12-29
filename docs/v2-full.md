@@ -102,7 +102,7 @@ Session 从原配置读取当前选中的提供商。凭据通过子进程环境
 
 ### 实验性 IDE 启动器与切换保护
 
-在隔离的编辑器进程中设置 INTERRUPT_V2_HOME 为绝对路径，使用安装环境中的 interrupt-codex（Windows 为 interrupt-codex.exe）作为实验 CLI。仅支持版本查询、app-server 和 app-server --analytics-default-enabled，其他参数会报错。尚未验证实际编辑器的完整启动序列，请保留日常配置。
+在隔离的编辑器进程中设置 INTERRUPT_V2_HOME 为绝对路径，使用安装环境中的 interrupt-codex（Windows 为 interrupt-codex.exe）作为实验 CLI。默认支持版本查询、app-server 和 app-server --analytics-default-enabled。使用独立测试目录执行 `interrupt --home PROFILE enable full --codex CODEX --vscode` 时，Session 还会启用实测扩展指定的 code_mode_host 和 windows_sandbox_service 两项功能。启动器只接受已验证的这一组额外参数。该选项会影响此 Session 下所有客户端。请保留日常配置。
 
 新版 connect、bridge 和该启动器的协议连接共同持有安装器共享锁。先关闭这些客户端再升级或停用。安装器占用期间拒绝新连接，存在未完成的 switch.json 时先 recover。安装器逐页检查已加载线程。该保护仅覆盖使用新版入口且启动器存活的连接，旧客户端、绕过入口的直接连接或启动器异常退出后残留的子进程仍需手工确认断开。
 

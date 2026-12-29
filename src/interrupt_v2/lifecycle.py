@@ -31,7 +31,7 @@ def invocation(home, role, binary):
     return argv
 
 
-async def install(home, binary):
+async def install(home, binary, *, vscode=False):
     from .session import isolated_profile
     isolated_profile(home)
     manifest = home / "services.json"
@@ -46,7 +46,7 @@ async def install(home, binary):
             pass
         active = home / "active.json"
         python = json.loads(active.read_text(encoding="utf8"))["python"] if active.exists() else sys.executable
-        state = {"codex": binary, "python": python, "installed": []}
+        state = {"vscode": vscode, "codex": binary, "python": python, "installed": []}
         save(manifest, state)
         try:
             for role in ("session", "delivery"):

@@ -26,6 +26,7 @@ def main():
     enable = commands.add_parser("enable")
     enable.add_argument("mode", choices=["full"])
     enable.add_argument("--codex", required=True)
+    enable.add_argument("--vscode", action="store_true")
     disable = commands.add_parser("disable")
     disable.add_argument("mode", choices=["full"])
     group = disable.add_mutually_exclusive_group()
@@ -98,7 +99,7 @@ def main():
         asyncio.run(serve(home, Backend(home), Native(home)))
     elif args.command == "enable":
         from .lifecycle import install
-        print(json.dumps(asyncio.run(install(home, args.codex))))
+        print(json.dumps(asyncio.run(install(home, args.codex, vscode=args.vscode))))
     elif args.command == "disable":
         from .lifecycle import disable
         result = asyncio.run(disable(home, args.operation))

@@ -11,6 +11,7 @@ from websockets.asyncio.client import connect
 from .rpc import call
 from .owner import client_access
 
+VSCODE_ARGS = ["-c", "features.code_mode_host=true", "-c", "features.windows_sandbox_service=true"]
 LIMIT = 32 * 1024 * 1024
 
 
@@ -51,13 +52,15 @@ def pump_input(loop, queue):
             loop.call_soon_threadsafe(queue.put_nowait, exc)
 
 
-async def bridge(home):
+async def bridge(home, *, vscode=False):
     with client_access(home):
-        await _bridge(home)
+        await _bridge(home, vscode)
 
 
-async def _bridge(home):
+async def _bridge(home, vscode):
     info = await call(home, "session", "interactive")
+    if vscode and not info.get("vscode"):
+        raise RuntimeError("Session requires enable full --vscode")
     async with connect(info["url"], proxy=None, max_size=LIMIT, close_timeout=2,
                        additional_headers={"Authorization": "Bearer " + info["token"]}) as ws:
         queue = asyncio.Queue(maxsize=8)
@@ -99,7 +102,9 @@ def adapter():
     if not home.is_absolute():
         sys.exit("set INTERRUPT_V2_HOME to an absolute isolated profile path")
     args = sys.argv[1:]
-    if args in (["app-server"], ["app-server", "--analytics-default-enabled"]):
+    if args == VSCODE_ARGS + ["app-server", "--analytics-default-enabled"]:
+        asyncio.run(bridge(home.resolve(), vscode=True))
+    elif args in (["app-server"], ["app-server", "--analytics-default-enabled"]):
         asyncio.run(bridge(home.resolve()))
     elif args in (["--version"], ["-V"]):
         binary = json.loads((home / "services.json").read_text(encoding="utf8"))["codex"]
