@@ -44,6 +44,9 @@ async def exercise(home):
                     raise RuntimeError(result["status"])
                 await asyncio.sleep(.25)
         assert (await cli("runs", "list"))["items"][0]["exit_code"] == 0
+        if "LAB_PREVIOUS" not in os.environ:
+            from client_probe import probe
+            await probe(home)
         if "LAB_WHEEL" in os.environ:
             await upgrade(home, cli)
         assert (await cli("disable", "full"))["disabled"]
@@ -127,6 +130,9 @@ subprocess.run([*json.loads(os.environ["INTERRUPT_PUBLISH"]), "done", "one"],
             assert (home / result["backup"]).is_file()
             assert process.is_running()
             assert await rpc.call(home, "delivery", "run_start", **spec) == run
+            if action[0] == "upgrade" and "LAB_PREVIOUS" in os.environ:
+                from client_probe import probe
+                await probe(home)
         assert health["delivery"]["python"] == original["delivery"]["python"]
     finally:
         (home / "finish").touch()

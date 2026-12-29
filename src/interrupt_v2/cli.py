@@ -16,6 +16,8 @@ def main():
     commands.add_parser("mcp").add_argument("--mode", choices=["local", "full"], default="local")
     commands.add_parser("session").add_argument("--codex", required=True)
     commands.add_parser("delivery")
+    commands.add_parser("bridge")
+    commands.add_parser("connect").add_argument("args", nargs=argparse.REMAINDER)
     commands.add_parser("bind").add_argument("thread_id")
     commands.add_parser("status").add_argument("--json", action="store_true")
     commands.add_parser("doctor").add_argument("--mode", choices=["local","full"], default="full")
@@ -50,6 +52,12 @@ def main():
     elif args.command == "mcp":
         from .local import serve
         serve(home, full=args.mode == "full")
+    elif args.command == "bridge":
+        from .client import bridge
+        asyncio.run(bridge(home))
+    elif args.command == "connect":
+        from .client import launch
+        raise SystemExit(launch(home, args.args[1:] if args.args[:1] == ["--"] else args.args))
     elif args.command == "session":
         from .session import serve
         asyncio.run(serve(home, args.codex))

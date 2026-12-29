@@ -86,8 +86,12 @@ async def serve(home, binary):
         token = secrets.token_urlsafe(48)
         info = dict(url=url, token=token, backend=json.loads(identity.read_text()))
         job = windows_session_job() if os.name == "nt" else None
+        mcp_args = ["-I", "-m", "interrupt_v2.cli", "--home", str(home), "mcp", "--mode", "full"]
         proc = await asyncio.create_subprocess_exec(
-            str(Path(binary).resolve(strict=True)), "app-server", "--listen", url,
+            str(Path(binary).resolve(strict=True)),
+            "-c", "mcp_servers.interrupt.command=" + json.dumps(sys.executable, ensure_ascii=False),
+            "-c", "mcp_servers.interrupt.args=" + json.dumps(mcp_args, ensure_ascii=False),
+            "app-server", "--listen", url,
             "--ws-auth", "capability-token", "--ws-token-sha256", hashlib.sha256(token.encode()).hexdigest(),
             "--disable", "plugins", env=dict(os.environ, CODEX_HOME=str(profile)),
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
