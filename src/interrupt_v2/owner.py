@@ -41,7 +41,7 @@ def client_access(home):
                 # Same byte as the installer's exclusive CRT lock, shared mode.
                 try:
                     win32file.LockFileEx(msvcrt.get_osfhandle(handle.fileno()),
-                                         1, 0, 1, 0, pywintypes.OVERLAPPED())
+                                         1, 0, 1, pywintypes.OVERLAPPED())
                 except pywintypes.error as exc:
                     raise OSError("shared lock unavailable") from exc
             else:
