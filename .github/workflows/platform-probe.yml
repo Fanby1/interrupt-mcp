@@ -40,6 +40,7 @@ jobs:
       - run: python experiments/registration.py
         if: runner.os == 'Linux'
       - run: python experiments/load.py
+      - run: python experiments/local_load.py
       - run: python experiments/native_isolation.py
       - run: npm install --prefix lab-tools --no-audit --no-fund --ignore-scripts @openai/codex@0.180.0
       - name: Run isolated probes
@@ -57,6 +58,7 @@ jobs:
               subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", ".venv"], check=True)
               subprocess.run([sys.executable, "experiments/locked_plan.py"], check=True, timeout=240,
                              env=dict(os.environ, LAB_LEGACY="1"))
+          subprocess.run([sys.executable, "experiments/full_resume.py"], check=True, timeout=180)
           subprocess.run([sys.executable, "experiments/crash_pair.py"], check=True, timeout=300)
           subprocess.run([sys.executable, "experiments/probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/session_probe.py"], check=True)
