@@ -106,3 +106,5 @@ Linux 回归测试使用临时 HOME、真实 v1 路由、临时 Unix socket 和 
 ## 后台审批接回
 
 设置 LAB_CODEX 后执行 `python experiments/unattended_probe.py`。使用真实 Codex 和本地固定应答。初始连接关闭后，由 Delivery 投递一次事件。检查等待审批的回合 ID、健康状态和未执行的标记命令。随后连接交互网关，接回原线程，拒绝且只拒绝一次审批。确认最终回合 ID 一致、历史仅一轮、无标记文件。单元测试另覆盖调度器重建和长时间等待的记录数量。此实验未模拟真实用户在图形客户端中的点击。
+
+Linux 本机 Codex 0.180.0-alpha.5.1 还通过了 `python experiments/unattended_probe.py --tui`。此模式需要 pexpect 和 Unix 伪终端。使用本地固定应答，由原生终端创建线程并完成首轮，退出后后台发起一次新回合，重新启动终端接回并看到待审批的标记命令。按 Esc 后后端记录 interrupted，Delivery 显示 turn_failed，历史共两轮，命令未执行。与协议客户端的 decline 不同，终端 Esc 取消整个回合。两个结果都不得自动重发。

@@ -17,8 +17,8 @@ async def respond(reader, writer):
                     if line.startswith(b"content-length:"))
         body = json.loads(await reader.readexactly(size))
         done = any(item.get("type") == "function_call_output" for item in body["input"])
-        done = done or "warmup" in json.dumps(body["input"][-1])
-        unified = any(t.get("name") == "exec_command" for t in body["tools"])
+        done = done or not body.get("tools") or "warmup" in json.dumps(body["input"][-1])
+        unified = any(t.get("name") == "exec_command" for t in body.get("tools", []))
         command = {"cmd" if unified else "command": "echo test > approval-marker"}
         item = dict(type="function_call", name="exec_command" if unified else "shell_command", id="fc_1", call_id="call_1",
                     arguments=json.dumps(dict(**command,
