@@ -36,6 +36,8 @@ class Dispatcher:
         self.offline = {}
         self.degraded = {}
         self.channels = set()
+        self.inflight = {}
+        self.last_scan = None
 
     def changed(self, channel=None):
         if channel is None:
@@ -48,15 +50,21 @@ class Dispatcher:
 
     async def scan(self, dirty=None):
         groups = defaultdict(list)
-        for w in await asyncio.to_thread(self.store.waiting):
+        for w in await asyncio.to_thread(self.store.waiting, dirty):
             groups[w["channel_id"]].append(w)
-        self.channels = set(groups)
-        for channel in self.channels if dirty is None else self.channels.intersection(dirty):
+        if dirty is None:
+            self.channels = set(groups)
+        else:
+            self.channels.difference_update(dirty)
+            self.channels.update(groups)
+        for channel in groups:
             try:
                 await asyncio.to_thread(self.store.match, channel, groups[channel])
                 self.degraded.pop(channel, None)
             except Exception as exc:
                 self.degraded[channel] = type(exc).__name__
+        if dirty is None:
+            self.last_scan = time.time()
 
     async def step(self, item):
         async def move(status, **kwargs):
@@ -148,15 +156,29 @@ class Dispatcher:
         self.wake.set()
         return result
 
-    async def tick(self):
+    async def _dispatch(self, row):
+        try:
+            await self.step(row)
+        except Exception as exc:
+            logging.error("delivery step failed: %s", type(exc).__name__)
+            # Let a failed database write cool down before the next inspection.
+            await asyncio.sleep(1)
+        finally:
+            self.inflight.pop(row["binding_id"], None)
+            self.wake.set()
+
+    async def tick(self, *, wait=True):
         async with self.lock:
-            heads = await asyncio.to_thread(self.store.heads)
-            results = await asyncio.gather(*(self.step(row) for row in heads
-                                            if self.offline.get(row["backend_id"], 0) <= time.monotonic()),
-                                           return_exceptions=True)
-            for result in results:
-                if isinstance(result, Exception):
-                    logging.error("delivery step failed: %s", type(result).__name__)
+            slots = 8 - len(self.inflight)
+            if slots:
+                offline = tuple(key for key, deadline in self.offline.items()
+                                if deadline > time.monotonic())
+                heads = await asyncio.to_thread(self.store.heads, slots, tuple(self.inflight), offline)
+                for row in heads:
+                    self.inflight[row["binding_id"]] = asyncio.create_task(self._dispatch(row))
+            pending = list(self.inflight.values())
+        if wait and pending:
+            await asyncio.gather(*pending)
 
     async def run(self, sweep=30):
         loop = asyncio.get_running_loop()
@@ -189,7 +211,7 @@ class Dispatcher:
                         await self.scan()
                     elif dirty:
                         await self.scan(dirty)
-                    await self.tick()
+                    await self.tick(wait=False)
                 except Exception:
                     logging.exception("delivery cycle failed")
                     self.rescan = True
@@ -198,6 +220,10 @@ class Dispatcher:
                 except TimeoutError:
                     pass
         finally:
+            tasks = list(self.inflight.values())
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             observer.stop()
             if observer.is_alive():
                 await asyncio.to_thread(observer.join)

@@ -89,7 +89,10 @@ class Control:
                     ("deliveries", "status IN " + OPEN)):
                 totals[table] = dict(db.execute(
                     f"SELECT status,count(*) FROM {table} WHERE {clause} GROUP BY status"))
-            return {"gate": self.gate(db), "pending": totals, "idle": not any(totals.values())}
+            oldest = db.execute(f"""SELECT min(created) FROM watches
+                                  WHERE status='waiting' OR status IN {OPEN}""").fetchone()[0]
+            return {"gate": self.gate(db), "pending": totals, "idle": not any(totals.values()),
+                    "oldest_pending_at": oldest}
 
     def listing(self, table, limit=100):
         if table not in ("runs", "watches", "deliveries") or not 1 <= limit <= 100:
@@ -186,16 +189,16 @@ class Control:
                        (SELECT 1 FROM watches WHERE delivery_id=?)""", (w["delivery_id"], w["delivery_id"]))
             return {"status": "cancelled"}
 
-    def waiting(self):
+    def waiting(self, channels=None):
         with self.transaction(False) as db:
-            return [dict(r) for r in db.execute("SELECT * FROM watches WHERE status='waiting'")]
+            sql = "SELECT * FROM watches WHERE status='waiting'"
+            if channels is None:
+                return [dict(r) for r in db.execute(sql)]
+            return [dict(r) for channel in channels
+                    for r in db.execute(sql + " AND channel_id=?", (channel,))]
 
     def match(self, channel, watches):
-        matches = {}
-        for w in watches:
-            key = w["after_seq"], w["name"]
-            if key not in matches:
-                matches[key] = events.read(self.channels, channel, *key)
+        matches = events.batch(self.channels, channel, ((w["after_seq"], w["name"]) for w in watches))
         pairs = [(matches[w["after_seq"], w["name"]], w) for w in watches]
         ready = [(e, w) for e, w in pairs if e]
         if not ready:
@@ -217,14 +220,23 @@ class Control:
                 db.execute("UPDATE watches SET delivery_id=?,status=? WHERE watch_id=?",
                            (d["delivery_id"], d["status"], w["watch_id"]))
 
-    def heads(self, limit=32):
+    def heads(self, limit=32, busy=(), offline=()):
         with self.transaction(False) as db:
+            filters = []
+            args = [time.time()]
+            if self.gate(db) == "paused":
+                filters.append("d.status!='queued'")
+            for column, values in (("d.binding_id", busy), ("b.backend_id", offline)):
+                if values:
+                    filters.append(f"{column} NOT IN (" + ",".join("?" for _ in values) + ")")
+                    args.extend(values)
+            extra = "".join(" AND " + clause for clause in filters)
             return [dict(r) for r in db.execute(f"""
                 SELECT d.*,b.backend_id,b.account_ref,b.thread_id FROM deliveries d JOIN bindings b USING(binding_id)
-                WHERE d.status IN ('queued','submitting','reconciling','tracking') AND d.due<=?
+                WHERE d.status IN ('queued','submitting','reconciling','tracking') AND d.due<=? {extra}
                 AND NOT EXISTS (SELECT 1 FROM deliveries p WHERE p.binding_id=d.binding_id
                     AND p.position<d.position AND p.status IN {OPEN})
-                ORDER BY d.due,d.position LIMIT ?""", (time.time(), limit))]
+                ORDER BY d.status='queued',d.due,d.position LIMIT ?""", (*args, limit))]
 
     def move(self, item, status, *, reason=None, delay=0, mode=None, turn=None, expected=None):
         key = item["delivery_id"]

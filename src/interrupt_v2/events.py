@@ -29,16 +29,27 @@ def create(root, label=None):
 
 
 def read(root, channel, after, name):
+    return batch(root, channel, [(after, name)])[after, name]
+
+
+def batch(root, channel, filters):
+    """Resolve all subscriptions to one channel from one consistent snapshot."""
     uri = database(root, channel).as_uri() + "?mode=ro"
-    sql = "SELECT seq,emit_id,name,payload_json,created_at FROM events WHERE seq>?"
-    params = [after]
-    if name is not None:
-        sql += " AND name=?"
-        params.append(name)
+    matches = {}
     with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
-        row = db.execute(sql + " ORDER BY seq LIMIT 1", params).fetchone()
-    if row:
-        return dict(seq=row[0], emit_id=row[1], name=row[2], payload=json.loads(row[3]), created_at=row[4])
+        db.execute("BEGIN")
+        for after, name in filters:
+            if (after, name) in matches:
+                continue
+            sql = "SELECT seq,emit_id,name,payload_json,created_at FROM events WHERE seq>?"
+            params = [after]
+            if name is not None:
+                sql += " AND name=?"
+                params.append(name)
+            row = db.execute(sql + " ORDER BY seq LIMIT 1", params).fetchone()
+            matches[after, name] = None if not row else dict(
+                seq=row[0], emit_id=row[1], name=row[2], payload=json.loads(row[3]), created_at=row[4])
+    return matches
 
 
 class Changes(FileSystemEventHandler):

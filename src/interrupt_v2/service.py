@@ -21,7 +21,8 @@ class Delivery:
     async def handle(self, method, params):
         if method == "health":
             return {"python": sys.executable, "state": "ready" if self.ready else "recovering",
-                    "degraded": self.dispatch.degraded, "actions": ["notify"],
+                    "degraded": dict(list(self.dispatch.degraded.items())[:20]), "actions": ["notify"],
+                    "last_scan": self.dispatch.last_scan, "inflight": len(self.dispatch.inflight),
                     **await asyncio.to_thread(self.store.inventory)}
         if not self.ready:
             raise ValueError("recovering")
