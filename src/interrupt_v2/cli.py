@@ -19,6 +19,7 @@ def main():
     inventory = commands.add_parser("preflight").add_mutually_exclusive_group()
     inventory.add_argument("--rehearse", action="store_true")
     inventory.add_argument("--receipts", action="store_true")
+    commands.add_parser("cutover").add_argument("action", choices=["prepare", "check"])
     commands.add_parser("bridge")
     commands.add_parser("provider").add_argument("--config", required=True)
     commands.add_parser("connect").add_argument("args", nargs=argparse.REMAINDER)
@@ -29,6 +30,7 @@ def main():
     enable.add_argument("mode", choices=["full"])
     enable.add_argument("--codex", required=True)
     enable.add_argument("--vscode", action="store_true")
+    enable.add_argument("--paused", action="store_true")
     disable = commands.add_parser("disable")
     disable.add_argument("mode", choices=["full"])
     group = disable.add_mutually_exclusive_group()
@@ -67,6 +69,12 @@ def main():
         print(json.dumps(result, indent=2))
         if result["state"] == "blocked":
             raise SystemExit(2)
+    elif args.command == "cutover":
+        from .cutover import assess
+        result = asyncio.run(assess(home, args.action))
+        print(json.dumps(result, indent=2))
+        if result["blockers"]:
+            raise SystemExit(2)
     elif args.command == "stage":
         from .releases import stage
         print(json.dumps(stage(home, args.wheel)))
@@ -101,7 +109,7 @@ def main():
         asyncio.run(serve(home, Backend(home), Native(home)))
     elif args.command == "enable":
         from .lifecycle import install
-        print(json.dumps(asyncio.run(install(home, args.codex, vscode=args.vscode))))
+        print(json.dumps(asyncio.run(install(home, args.codex, vscode=args.vscode, paused=args.paused))))
     elif args.command == "disable":
         from .lifecycle import disable
         result = asyncio.run(disable(home, args.operation))

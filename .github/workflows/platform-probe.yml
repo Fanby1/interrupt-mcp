@@ -63,9 +63,11 @@ jobs:
                   return subprocess.check_output([sys.executable, "-Im", "interrupt_v2.cli",
                                                   "--home", profile, *args])
               import json
-              cli("enable", "full", "--codex", str(binary.resolve()))
+              enabled = json.loads(cli("enable", "full", "--paused", "--codex", str(binary.resolve())))
+              assert enabled["gate"] == "paused"
               try:
                   result = json.loads(cli("doctor", "--mode", "full"))
+                  assert result["services"]["delivery"]["gate"] == "paused"
                   assert result["clients"]["terminal"]["state"] == "verified_in_isolation"
                   print("PASS: doctor matched isolated terminal evidence to registered services")
               finally:

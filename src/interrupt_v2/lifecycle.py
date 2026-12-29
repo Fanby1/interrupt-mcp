@@ -31,7 +31,7 @@ def invocation(home, role, binary):
     return argv
 
 
-async def install(home, binary, *, vscode=False):
+async def install(home, binary, *, vscode=False, paused=False):
     from .session import isolated_profile
     isolated_profile(home)
     manifest = home / "services.json"
@@ -43,7 +43,9 @@ async def install(home, binary, *, vscode=False):
         if manifest.exists():
             raise ValueError("existing registration: inspect status or disable first")
         with owner(home, "session"), owner(home, "delivery"):
-            pass
+            if paused:
+                from .control import Control
+                Control(home).inventory("paused")
         active = home / "active.json"
         python = json.loads(active.read_text(encoding="utf8"))["python"] if active.exists() else sys.executable
         state = {"vscode": vscode, "codex": binary, "python": python, "installed": []}
@@ -55,11 +57,12 @@ async def install(home, binary, *, vscode=False):
                 await asyncio.to_thread(native.install, role, argv, True)
                 state["installed"].append(role)
                 save(manifest, state)
-                await ready(home, role)
+                inventory = await ready(home, role)
+                if paused and role == "delivery" and inventory["gate"] != "paused":
+                    raise RuntimeError("initial maintenance barrier lost")
         except BaseException:
             await remove_registered(home, state, native)
             raise
-        inventory = await call(home, "delivery", "health")
         return {"gate": inventory["gate"], "services": state["installed"], "route": "isolated",
                 "client_verified": False, "goal_activation": False}
 
