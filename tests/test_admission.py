@@ -55,3 +55,28 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                                       {"goal": {"status": "active"}}]
         with self.assertRaisesRegex(ValueError, "active goal"):
             await inspect_threads(client)
+
+
+class RouteGateTests(unittest.TestCase):
+    def test_only_committed_activation_can_open_once_journal_exists(self):
+        from interrupt_v2.control import Control
+        from interrupt_v2.runner import save
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        store = Control(root)
+        store.inventory("paused")
+        path = root / "offline.json"
+        for phase in ("preparing", "returning", "unknown"):
+            save(path, {"phase": phase, "id": "expected"})
+            with self.assertRaisesRegex(ValueError, "unfinished"):
+                store.inventory("open", "expected")
+        save(path, {"phase": "committed", "id": "expected"})
+        for token in (None, "wrong"):
+            with self.assertRaisesRegex(ValueError, "unfinished"):
+                store.inventory("open", token)
+        self.assertEqual(store.inventory()["gate"], "paused")
+        self.assertEqual(store.inventory("open", "expected")["gate"], "open")
+        path.rename(root / "active-route.json")
+        store.inventory("paused")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            store.inventory("open", "expected")
+        self.assertEqual(store.inventory()["gate"], "paused")

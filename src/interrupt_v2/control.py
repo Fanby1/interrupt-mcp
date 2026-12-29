@@ -86,10 +86,20 @@ class Control:
         row = db.execute("SELECT value FROM service_meta WHERE key='gate'").fetchone()
         return row[0] if row else "open"
 
-    def inventory(self, change=None):
+    def inventory(self, change=None, route=None):
         """Freeze new work and snapshot the backlog in the same writer transaction."""
         with self.transaction(change is not None) as db:
             if change is not None:
+                # Check inside the writer transaction so a delayed opener cannot
+                # race a later pause and reopen a profile after route recovery.
+                journal = self.home / "offline.json"
+                if journal.exists():
+                    tx = json.loads(journal.read_text(encoding="utf8"))
+                    if (tx.get("phase") != "committed" or change != "open"
+                            or not route or route != tx.get("id")):
+                        raise ValueError("unfinished offline route transaction")
+                elif route is not None:
+                    raise ValueError("stale route transaction")
                 if change not in ("open", "draining", "paused"):
                     raise ValueError("invalid maintenance mode")
                 db.execute("INSERT OR REPLACE INTO service_meta VALUES('gate',?)", (change,))

@@ -12,12 +12,16 @@ from mcp.client.stdio import stdio_client
 from interrupt_v2 import registration as route
 
 
-async def probe(root, path):
+async def probe(root, path, *, start=None):
     env = dict(HOME=str(root), CODEX_HOME=str(root), INTERRUPT_STATE_DIR=str(root / "legacy"),
                XDG_CONFIG_HOME=str(root), XDG_RUNTIME_DIR=str(root))
     params = StdioServerParameters(**route.registration(route.read(path)), env=env)
     async with asyncio.timeout(20), stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
+        if start is not None:
+            result = await client.call_tool("run_start", start)
+            assert not result.isError
+            return result.structuredContent
         return {tool.name for tool in (await client.list_tools()).tools}
 
 

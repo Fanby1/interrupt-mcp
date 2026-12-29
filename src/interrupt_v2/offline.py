@@ -1,5 +1,8 @@
-"""Linux route transaction for an offline rehearsal. No opening or database restore."""
+"""Linux route transaction for an offline rehearsal. Forward-only after activation."""
+import asyncio
+from contextlib import closing
 import json
+import sqlite3
 import os
 from pathlib import Path
 import shlex
@@ -91,9 +94,11 @@ def enablement(tx, rollback=False):
     systemctl("daemon-reload")
 
 
-async def barrier(home):
+async def barrier(home, *, committed=False):
     health = await call(home, "delivery", "health")
-    if health["state"] != "ready" or health["gate"] != "paused" or not health["idle"]:
+    if health["state"] != "ready" or health["gate"] not in ("open", "paused"):
+        raise ValueError("candidate unavailable")
+    if not committed and (health["gate"] != "paused" or not health["idle"]):
         raise ValueError("candidate not paused and idle")
     session = await call(home, "session", "health")
     if (session["state"] != "ready" or session["python"] != health["python"]
@@ -115,7 +120,7 @@ def prepare(home, legacy, launcher, units, identity):
         stream.flush()
         os.fsync(stream.fileno())
 
-    tx = dict(terminal=describe(launcher), old=old, wrapper=describe(wrapper),
+    tx = dict(id=uuid.uuid4().hex, phase="preparing", terminal=describe(launcher), old=old, wrapper=describe(wrapper),
               script=describe(Path(legacy["script"]["path"])), identity=identity,
               units=[inspect_unit(path) for path in units],
               registration=registration.plan(home, legacy, identity["python"]))
@@ -153,12 +158,15 @@ def restore(home, tx, checkpoint):
         if inspect_unit(path) != item:
             raise ValueError("unit not restored")
     checkpoint("units-restored")
+    if tx["phase"] == "returning":
+        (home / "active-route.json").unlink(missing_ok=True)
+        sync(home)
     (home / "offline.json").unlink()
     sync(home)
     Path(tx["wrapper"]["path"]).unlink()
 
 
-async def rehearse(home, legacy, launcher, units, locks, checkpoint):
+async def rehearse(home, legacy, launcher, units, locks, checkpoint, *, activate=False):
     """Offline only. Caller must exclude external editors and connected clients."""
     if not units or any(not path.name.startswith("interrupt-drill-") for path in units):
         raise ValueError("only disposable rehearsal services supported")
@@ -166,7 +174,7 @@ async def rehearse(home, legacy, launcher, units, locks, checkpoint):
         inventory = preflight.registry(database)
         if inventory.get("pending") or inventory.get("receipts"):
             raise ValueError("legacy work outstanding")
-        if (home / "switch.json").exists() or (home / "offline.json").exists():
+        if any((home / name).exists() for name in ("switch.json", "offline.json", "active-route.json")):
             raise ValueError("unfinished transaction")
         identity = await barrier(home)
         tx = prepare(home, legacy, launcher, units, identity)
@@ -179,21 +187,103 @@ async def rehearse(home, legacy, launcher, units, locks, checkpoint):
             checkpoint("terminal")
             if await barrier(home) != identity:
                 raise ValueError("candidate changed")
+            if activate:
+                verify_new_routes(tx)
+                save(home / "offline.json", dict(tx, phase="committed"))
+                checkpoint("committed")
         finally:
-            await recover_locked(home, tx, checkpoint)
+            # Even a failed directory fsync may have published the commit.
+            durable = json.loads(registration.read(home / "offline.json"))
+            await recover_locked(home, durable, checkpoint)
+
+
+def verify_new_routes(tx):
+    validate(tx)
+    for item in tx["units"]:
+        current = inspect_unit(Path(item["file"]["path"]))
+        if current["active"] or current["dest"]:
+            raise ValueError("legacy unit reopened")
+    if os.readlink(tx["terminal"]["path"]) != tx["wrapper"]["path"]:
+        raise ValueError("terminal no longer points at candidate")
+    record = tx["registration"]
+    text = registration.read(Path(record["path"]))
+    if registration.replace(text, record["old"], record["new"]) != text:
+        raise ValueError("MCP no longer points at candidate")
 
 
 async def recover_locked(home, tx, checkpoint):
-    if await barrier(home) != tx["identity"]:
-        raise ValueError("candidate changed")
-    restore(home, tx, checkpoint)
+    if tx["phase"] == "committed":
+        verify_new_routes(tx)
+        if await barrier(home, committed=True) != tx["identity"]:
+            raise ValueError("candidate changed")
+        result = await call(home, "delivery", "maintenance", mode="open", route=tx["id"])
+        if result["gate"] != "open":
+            raise RuntimeError("activation incomplete")
+        checkpoint("opened")
+        os.replace(home / "offline.json", home / "active-route.json")
+        sync(home)
+    elif tx["phase"] in ("preparing", "returning"):
+        if tx["phase"] == "returning":
+            await verify_review(home, tx["reviewed"])
+        if await barrier(home) != tx["identity"]:
+            raise ValueError("candidate changed")
+        restore(home, tx, checkpoint)
+    else:
+        raise ValueError("unknown route transaction phase")
 
 
 async def recover(home, locks, checkpoint=lambda phase: None):
-    with owner(home, "installer", recovering_routes=True), preflight.admission(*locks):
+    with owner(home, "installer", recovering_routes=True), preflight.admission(*locks) as database:
         path = home / "offline.json"
         if not path.exists():
             return False
+        inventory = preflight.registry(database)
+        if inventory.get("pending") or inventory.get("receipts"):
+            raise ValueError("legacy work outstanding")
         tx = json.loads(registration.read(path))
         await recover_locked(home, tx, checkpoint)
         return True
+
+
+def effects(home):
+    """Read every result, including finished work beyond the CLI's listing limit."""
+    uri = (home / "control.sqlite").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
+        db.execute("BEGIN")
+        if db.execute("SELECT value FROM service_meta WHERE key='gate'").fetchone() != ("paused",):
+            raise ValueError("pause before reviewing work")
+        return {table: [list(row) for row in db.execute(f"SELECT {fields} FROM {table} ORDER BY 1")]
+                for table, fields in (("runs", "run_id,status,exit_code"),
+                                      ("watches", "watch_id,status,delivery_id"),
+                                      ("deliveries", "delivery_id,status,turn_id"))}
+
+
+async def verify_review(home, reviewed):
+    from .session import connection
+    await barrier(home)
+    info = await call(home, "session", "connect")
+    async with asyncio.timeout(10), connection(info) as client:
+        loaded = await client.request("thread/loaded/list")
+        if loaded["data"] or loaded.get("nextCursor"):
+            raise ValueError("disconnect candidate threads before return")
+    if await asyncio.to_thread(effects, home) != reviewed:
+        raise ValueError("review candidate work before return")
+
+
+async def return_to_legacy(home, locks, reviewed, checkpoint=lambda phase: None):
+    """Separate operator decision after activation. Never invoked by forward recovery."""
+    with owner(home, "installer"), preflight.admission(*locks) as database:
+        tx = json.loads(registration.read(home / "active-route.json"))
+        if tx["phase"] != "committed" or (home / "switch.json").exists():
+            raise ValueError("unexpected route state")
+        inventory = preflight.registry(database)
+        if inventory.get("pending") or inventory.get("receipts"):
+            raise ValueError("legacy work outstanding")
+        verify_new_routes(tx)
+        await verify_review(home, reviewed)
+        if await barrier(home) != tx["identity"]:
+            raise ValueError("candidate changed")
+        returning = dict(tx, phase="returning", reviewed=reviewed)
+        save(home / "offline.json", returning)
+        checkpoint("returning")
+        await recover_locked(home, returning, checkpoint)

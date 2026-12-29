@@ -11,7 +11,7 @@ import sys
 import tempfile
 import uuid
 
-from interrupt_v2 import lifecycle, offline, preflight
+from interrupt_v2 import events, lifecycle, offline, preflight
 from interrupt_v2.owner import client_access
 from interrupt_v2.native import Native
 from interrupt_v2.rpc import call
@@ -63,11 +63,108 @@ async def manager(root, crash):
     script = Path(__file__).resolve().parents[1] / "interrupt.py"
     legacy = dict(path=str(root / ".codex/config.toml"), command=sys.executable, script=dict(path=str(script)))
     try:
-        await offline.rehearse(home, legacy, root / "interrupt-server", paths(root), locks(root), checkpoint)
+        if crash == "returning":
+            await offline.return_to_legacy(home, locks(root), offline.effects(home), checkpoint)
+            return
+        await offline.rehearse(home, legacy, root / "interrupt-server", paths(root), locks(root), checkpoint,
+                                activate=crash in ("committed", "opened"))
     except ValueError as exc:
         if crash == "pending" and str(exc) == "legacy work outstanding":
             sys.exit(74)
         raise
+
+
+async def activation(root, phase):
+    home = root / "candidate"
+    before = offline.effects(home)
+    proc = subprocess.run([sys.executable, __file__, str(root), phase], timeout=60)
+    assert proc.returncode == 73
+    journal = json.loads((home / "offline.json").read_text())
+    assert journal["phase"] == "committed"
+    offline.verify_new_routes(journal)
+    assert (await call(home, "delivery", "health"))["gate"] == ("open" if phase == "opened" else "paused")
+    config = root / ".codex/config.toml"
+    marker, release = root / "starts", root / "finish"
+    request = dict(job="demo", params={"phase": phase}, request_id=phase)
+    if phase == "opened":
+        request["job"] = "held"
+        worker = root / "held.py"
+        worker.write_text("""import sys, time
+from pathlib import Path
+marker, release = map(Path, sys.argv[1:])
+with marker.open("a") as stream:
+    stream.write("started\\n")
+deadline = time.monotonic() + 60
+while not release.exists():
+    if time.monotonic() >= deadline:
+        raise TimeoutError()
+    time.sleep(.1)
+import interrupt_v2.demo
+""")
+        job = [sys.executable, "-I", str(worker), str(marker), str(release)]
+        (home / "jobs.json").write_text(json.dumps({"held": job}))
+        accepted = await probe(root, config, start=request)
+        async with asyncio.timeout(30):
+            while not marker.exists():
+                await asyncio.sleep(.1)
+    assert await offline.recover(home, locks(root))
+    assert not await offline.recover(home, locks(root))
+    offline.verify_new_routes(journal)
+    assert (await call(home, "delivery", "health"))["gate"] == "open"
+    run = await probe(root, config, start=request)
+    if phase == "opened":
+        assert run == accepted
+    try:
+        await offline.return_to_legacy(home, locks(root), before)
+    except ValueError as exc:
+        assert "not paused" in str(exc)
+    else:
+        raise AssertionError("returned while open")
+    if phase == "opened":
+        paused = await call(home, "delivery", "maintenance", mode="paused")
+        assert not paused["idle"]
+        try:
+            await offline.return_to_legacy(home, locks(root), offline.effects(home))
+        except ValueError as exc:
+            assert "not paused and idle" in str(exc)
+        else:
+            raise AssertionError("returned with a live worker")
+        release.touch()
+    async with asyncio.timeout(45):
+        while True:
+            state = await call(home, "delivery", "run_get", run_id=run["run_id"])
+            if state["status"] == "completed":
+                break
+            assert state["status"] in ("pending", "launching", "running")
+            await asyncio.sleep(.25)
+    await call(home, "delivery", "maintenance", mode="paused")
+    try:
+        await call(home, "delivery", "maintenance", mode="open", route=journal["id"])
+    except RuntimeError as exc:
+        assert "stale route" in str(exc)
+    else:
+        raise AssertionError("stale activation accepted")
+    try:
+        await offline.return_to_legacy(home, locks(root), before)
+    except ValueError as exc:
+        assert "review candidate work" in str(exc)
+    else:
+        raise AssertionError("unreviewed work ignored")
+    after = offline.effects(home)
+    assert sorted(before["runs"] + [[run["run_id"], "completed", 0]]) == after["runs"]
+    if phase == "opened":
+        assert marker.read_text().splitlines() == ["started"]
+        proc = subprocess.run([sys.executable, __file__, str(root), "returning"], timeout=60)
+        assert proc.returncode == 73
+        assert await offline.recover(home, locks(root))
+    else:
+        await offline.return_to_legacy(home, locks(root), after)
+    assert not (home / "active-route.json").exists() and offline.effects(home) == after
+    assert await call(home, "delivery", "run_start", **request) == run
+    first = events.read(home / "channels", run["channel_id"], 0, None)
+    assert first["payload"] == request["params"]
+    assert events.read(home / "channels", run["channel_id"], first["seq"], None) is None
+    print("PASS: forward recovery, one retained run, reviewed return after", phase, flush=True)
 
 
 async def drill(root):
@@ -190,6 +287,13 @@ async def drill(root):
                 assert database.read_bytes() == untouched
                 assert (await offline.barrier(home))["backend"]
                 print("PASS: restored offline routes after", phase, flush=True)
+            for phase in ("committed", "opened"):
+                await activation(root, phase)
+                assert [offline.inspect_unit(u) for u in units] == snapshot
+                assert database.read_bytes() == untouched and config.read_bytes() == original
+                if REAL:
+                    await verify_legacy(root)
+                    assert queued.is_symlink()
             assert len(await probe(root, config)) == 5
         finally:
             if (home / "offline.json").exists():

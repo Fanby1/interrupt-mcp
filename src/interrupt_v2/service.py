@@ -32,8 +32,6 @@ class Delivery:
         if not self.ready:
             raise ValueError("recovering")
         if method == "maintenance":
-            if (self.store.home / "offline.json").exists():
-                raise ValueError("unfinished offline route transaction")
             journal = self.store.home / "switch.json"
             if journal.exists():
                 tx = json.loads(journal.read_text(encoding="utf8"))
@@ -41,7 +39,7 @@ class Delivery:
                     raise ValueError("unfinished switch: run recover")
             elif "switch" in params:
                 raise ValueError("stale switch")
-            result = await database_call(self.store.inventory, params["mode"])
+            result = await database_call(self.store.inventory, params["mode"], params.get("route"))
             self.dispatch.changed()
             self.launch.set()
             return result
