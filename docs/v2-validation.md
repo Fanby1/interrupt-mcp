@@ -274,3 +274,26 @@ unattended_probe.py 和 desktop_roundtrip.py 现在共用 thread_tools.py。终�
 Linux 下使用安装候选包的 Python 运行 `python experiments/legacy_receipts.py`。仅读取默认套接字对应的回执，最多 50 条，每条最多查询 15 页，每页 10 轮。精确匹配线程与回合 ID，再统计用户消息中整行事件标识的出现次数及已返回的各类记录条数。未找到回合时输出 unknown，未识别的记录类型归为 other。只读调用 thread/turns/list，不恢复线程、不调用工具、不读取事件载荷库、不改订阅。消息正文只在内存中用于匹配，不写入报告。
 
 本机一个中断回合匹配到一次标识，可见一条用户消息和一条助手消息。未出现工具记录不能证明没有外部效果，也不构成归档或重放授权。模拟测试核对分页、相同标识但不同回合、错误事件号、输出脱敏和只读方法。
+
+### 三平台进程暂停与恢复
+
+[GitHub Actions 52529686323](https://github.com/Fanby1/interrupt-mcp/actions/runs/52529686323) 的三个系统各运行 81 项单元测试，并运行 local_load.py 和 full_resume.py。后者使用独立的用户级服务、测试绑定以及暂停提交的 Delivery。每次提交后轮询 watch_get，约每 10 毫秒查询一次。50 个顺序样本后仅挂起两个测试服务进程，重试同一发布 ID 并再发布一个新事件，恢复后检查三个订阅的匹配关系。53 条订阅对应 52 条排队投递，两个重叠订阅共享一条投递，取消其一不影响另一条。三平台均无重复入队。没有提交给模型。
+
+| 平台 | 模式 | P50 毫秒 | P95 毫秒 | 恢复毫秒 | RSS MiB | 空闲 CPU % | 最老未决订阅秒 |
+|---|---|---:|---:|---:|---|---|---:|
+| Ubuntu | Local | 2.79 | 8.60 | 3.52 | 58.27 | 0.0 | — |
+| macOS | Local | 15.90 | 20.30 | 13.35 | 58.30 | 0.0 | — |
+| Windows | Local | 11.85 | 19.09 | 6.88 | 56.76 | 0.0 | — |
+| Ubuntu | Full | 12.42 | 12.60 | 15.47 | 31.84 / 33.94 | 0.0 / 0.7 | 4.43 |
+| macOS | Full | 16.99 | 31.38 | 51.90 | 33.23 / 35.53 | 0.0 / 0.3 | 5.10 |
+| Windows | Full | 46.36 | 63.31 | 48.24 | 36.61 / 34.03 | 0.0 / 0.5 | 8.41 |
+
+Local 从写入返回计至等待者收到结果，恢复测到第一次返回。Full 计至查询确认已排队，恢复测到全部三个订阅核对完毕。Full 的资源数值依次为 Session、Delivery 两个进程，不含 App Server、MCP 或 Worker。最老未决订阅时长包含 3 秒空闲采样和人为暂停提交。结果仅代表单次运行，未使宿主机睡眠。Windows 的 CREATE_NO_WINDOW 子进程可能附带系统控制台宿主。实测进程为 System32/conhost.exe，测试核对路径和随 MCP 退出，拒绝其他额外进程。
+
+### Linux 虚拟机冷启动后恢复
+
+在 Ubuntu 26.04 x86_64 上用 QEMU 10.2.1 的 TCG、Linux 7.0.0-48-generic、1536 MiB 内存和独立 64 MiB ext4 虚拟盘连续三轮通过。使用基于 /usr/bin/python3 的候选虚拟环境，需 cpio、静态 /usr/bin/busybox、mkfs.ext4、ldd、qemu-system-x86_64 和可读的内核镜像（内建 virtio-blk、ext4、串口控制台）。运行 `VM_KERNEL=/absolute/path/to/vmlinuz python experiments/reboot_vm.py`。非系统安装可设置 VM_QEMU、VM_LIB、VM_BIOS、VM_DATA 指定程序、库、固件和 QEMU 数据目录。脚本构建一次性 initramfs，不使用宿主文件系统挂载或网卡。
+
+首次启动在虚拟盘上登记两个任务。一个 Worker 写入事件后仍在运行，另一个 Runner 已持久化成功结果，控制库尚未核对。同步虚拟盘后，宿主测试程序只强停该 QEMU 进程，再用同一虚拟盘启动，确认内核 boot_id 改变。重试两个请求仍返回原 ID。两次核对后无退出证据的任务为 unknown，停止请求没有写入终止标记，Worker 启动记录只有一条。已有结果的任务恢复为 completed，退出码 0。补扫两次只有一条匹配投递。此前另一次观察到 PID 被复用，创建时间不符时也返回 unknown。
+
+本实验使用包内 Control、Runs、Runner、Dispatcher 和 ProcessHost，独立验证跨内核重启的持久状态。未测试断电导致的未落盘数据损坏、用户登录后系统服务自启动、macOS 或 Windows 整机重启。
