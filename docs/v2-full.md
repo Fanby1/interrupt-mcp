@@ -125,3 +125,14 @@ rehearsed_idle 只描述锁内复查结果。命令结束后旧入口会重新�
 `status` 的 delivery.action_required 汇总等待审批和等待输入的投递。用 `deliveries list` 查看优先列出的待处理记录，按 thread_id 在原客户端接回，或使用同一 profile 的 `connect resume THREAD_ID`。核实命令、工作目录和权限后自行决定。后台不会代为批准。若已有交互客户端持有线程，请在该客户端处理。
 
 `watch_get` 和 `deliveries inspect ID` 保持 tracking 状态，并在后端报告等待时附带 action_required，值为 waiting_on_approval 或 waiting_on_input。等待不算投递失败，不会重复发送。completed 仅表示回合正常结束，拒绝命令后模型也可以正常结束回合。已追加到现有回合的 steer 仅跟踪至 accepted。
+
+### 在本机记录终端验证结果
+
+在仓库根目录使用当前 v2 安装的 Python。实验依赖按系统单独安装，Linux 和 macOS 使用 pexpect，Windows 使用 pywinpty。将环境变量 LAB_CODEX 指向与目标 Session 匹配的原生 Codex 可执行文件。运行以下命令，PROFILE 替换为要记录结果的私有 v2 目录。
+
+```sh
+python experiments/unattended_probe.py --tui --record-home PROFILE
+interrupt --home PROFILE doctor --mode full
+```
+
+自检在一次性目录启动独立服务、终端与本地固定应答，不使用目标 profile 的聊天记录或模型凭据。仅把验证结果写入 PROFILE/terminal-probe.json。重测开始后旧通过结果失效。测试失败或中断会保留 incomplete。doctor 的 clients.terminal.state 为 verified_in_isolation 表示当前平台、Python、关键依赖、新版代码、Codex 二进制摘要与运行中的服务匹配这次隔离实验。启用 --vscode 的模式未纳入此实验。stale 或 unmatched 需要检查版本和启动模式。结果供诊断使用，不授予投递权限，不证明真实账号、IDE、Desktop 或自动恢复 Goal 的可用性。

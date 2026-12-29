@@ -4,6 +4,7 @@ import logging
 import sys
 
 from .control import Control
+from .evidence import implementation
 from .dispatch import Dispatcher, database_call
 from .owner import owner
 from .rpc import listen
@@ -12,6 +13,7 @@ from .runs import Runs
 
 class Delivery:
     def __init__(self, home, backend, host):
+        self.implementation = implementation()
         self.store = Control(home)
         self.runs = Runs(self.store, host)
         self.dispatch = Dispatcher(self.store, backend)
@@ -20,7 +22,7 @@ class Delivery:
 
     async def handle(self, method, params):
         if method == "health":
-            return {"python": sys.executable, "state": "ready" if self.ready else "recovering",
+            return {"implementation": self.implementation, "python": sys.executable, "state": "ready" if self.ready else "recovering",
                     "degraded": dict(list(self.dispatch.degraded.items())[:20]), "actions": ["notify"],
                     "last_scan": self.dispatch.last_scan, "inflight": len(self.dispatch.inflight),
                     **await database_call(self.store.inventory)}

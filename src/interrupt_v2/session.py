@@ -13,7 +13,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
 from .dispatch import Receipt, WrongTarget
-from . import provider
+from . import evidence, provider
 from .owner import owner
 from .rpc import call, listen
 from .runner import save
@@ -101,6 +101,8 @@ def isolated_profile(home):
 async def serve(home, binary):
     home = home.resolve()
     with owner(home, "session"):
+        binary = Path(binary).resolve(strict=True)
+        build = await asyncio.to_thread(evidence.fingerprint, binary)
         profile = isolated_profile(home)
         profile.mkdir(mode=0o700, exist_ok=True)
         identity = profile / "interrupt-id.json"
@@ -165,7 +167,8 @@ async def serve(home, binary):
                             raise ValueError("provider profile changed")
                     return dict(interactive, vscode=vscode) if method == "interactive" else info
                 if method == "health":
-                    return dict(state="ready", backend=info["backend"], pid=proc.pid, python=sys.executable)
+                    return dict(state="ready", backend=info["backend"], pid=proc.pid, python=sys.executable,
+                                implementation=build["implementation"], codex_sha256=build["codex"])
                 raise ValueError("unknown method")
 
             async with gateway(info) as interactive, listen(home, "session", handle):

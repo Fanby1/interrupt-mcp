@@ -138,8 +138,18 @@ async def probe(home, work, tui=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--tui", action="store_true")
+    parser.add_argument("--record-home", type=Path, help="record an isolated terminal pass for doctor")
     args = parser.parse_args()
+    if args.record_home and (not args.tui or not __debug__):
+        parser.error("recording requires --tui with Python assertions enabled")
     os.environ["LAB_CODEX"] = str(Path(os.environ["LAB_CODEX"]).resolve(strict=True))
+    if args.record_home:
+        from interrupt_v2 import evidence
+        args.record_home = args.record_home.resolve()
+        args.record_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        before = evidence.begin(args.record_home, os.environ["LAB_CODEX"])
     with tempfile.TemporaryDirectory(dir=Path.home()) as root, tempfile.TemporaryDirectory() as workspace:
         with chdir(workspace):
             asyncio.run(probe(Path(root).resolve(), Path(workspace).resolve(), args.tui))
+    if args.record_home:
+        evidence.record(args.record_home, before, os.environ["LAB_CODEX"])
