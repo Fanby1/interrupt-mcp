@@ -145,7 +145,19 @@ def codex(root):
     finally:
         # A Windows helper can inherit the server cwd and keep the profile locked.
         if os.name == "nt" and proc.poll() is None:
-            sp.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"], timeout=15, check=True)
+            import psutil
+            children = psutil.Process(proc.pid).children(recursive=True)
+            proc.kill()
+            proc.wait(timeout=10)
+            _, live = psutil.wait_procs(children, timeout=2)
+            for child_proc in live:
+                try:
+                    child_proc.kill()
+                except psutil.NoSuchProcess:
+                    pass
+            _, live = psutil.wait_procs(live, timeout=5)
+            if live:
+                raise RuntimeError(f"live Codex helpers: {live}")
         else:
             proc.kill()
         proc.wait(timeout=10)

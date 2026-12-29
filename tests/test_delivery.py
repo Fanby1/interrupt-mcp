@@ -235,3 +235,12 @@ asyncio.run(Dispatcher(Control(root),Backend()).tick())
         await self.dispatch.tick()
         self.assertEqual(self.status(other), "turn_failed")
         self.assertEqual(len(self.backend.inputs), 1)
+
+    def test_profile_lock(self):
+        from interrupt_v2.owner import owner
+        with owner(self.home, "session"):
+            with owner(self.home, "delivery"):
+                with self.assertRaises(RuntimeError), owner(self.home, "delivery"):
+                    self.fail("two owners")
+            with owner(self.home, "delivery"):
+                pass
