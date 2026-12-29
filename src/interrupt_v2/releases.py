@@ -45,8 +45,9 @@ def stage(home, source):
     wheel.write_bytes(source.read_bytes())
     venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt").create(directory / "env")
     python = directory / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    subprocess.run([sys.executable, "-I", "-m", "pip", "--python", str(python),
+    subprocess.run([sys.executable, "-I", "-X", "utf8", "-m", "pip", "--python", str(python),
                     "install", "--no-input", "--disable-pip-version-check", str(wheel)],
+                   env=dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8"),
                    stdout=sys.stderr, check=True, timeout=300)
     info = probe(str(python))
     info.update(release=release, sha256=hashlib.sha256(wheel.read_bytes()).hexdigest())
@@ -75,10 +76,12 @@ def backup(home, dest):
 async def replace(home, state, python, backend):
     native = Native(home)
     manifest = home / "services.json"
-    while state["installed"]:
-        role = state["installed"][-1]
+    # A previous installer may have died between the native operation and
+    # updating services.json. Both roles belong to this established profile.
+    for role in ("delivery", "session"):
         await asyncio.to_thread(native.remove, role, True)
-        state["installed"].pop()
+        if role in state["installed"]:
+            state["installed"].remove(role)
         save(manifest, state)
     state["python"] = python
     for role in ("session", "delivery"):
@@ -107,7 +110,10 @@ async def switch(home, release=None, *, recover=False):
                 # Activation may have reached the outside world. Finish forward only.
                 await finish(home, tx)
                 return {"recovered": "committed"}
-            await replace(home, state, tx["old"], tx["backend"])
+            if tx["phase"] == "replacing":
+                await replace(home, state, tx["old"], tx["backend"])
+            elif tx["phase"] != "freezing":
+                raise RuntimeError("unrecognized maintenance phase")
             await call(home, "delivery", "maintenance", mode=tx["gate"])
             journal.unlink()
             return {"recovered": "previous"}
@@ -115,6 +121,8 @@ async def switch(home, release=None, *, recover=False):
             raise ValueError("unfinished switch: run recover")
         target = candidate(home, release) if release else load(previous)["python"]
         old = state["python"]
+        if state["installed"] != ["session", "delivery"]:
+            raise ValueError("incomplete service registration")
         if Path(target) == Path(old):
             raise ValueError("already active")
         current, new = await asyncio.gather(*(asyncio.to_thread(probe, p) for p in (old, target)))
@@ -122,6 +130,8 @@ async def switch(home, release=None, *, recover=False):
             raise ValueError("incompatible control schema or protocol")
         session = await call(home, "session", "health")
         health = await call(home, "delivery", "health")
+        if any(Path(h["python"]) != Path(old) or h["state"] != "ready" for h in (session, health)):
+            raise RuntimeError("registered service identity mismatch")
         tx = dict(old=old, new=target, backend=session["backend"], gate=health["gate"],
                   phase="freezing", backup="control-" + uuid.uuid4().hex + ".sqlite")
         save(journal, tx)
@@ -147,6 +157,11 @@ async def switch(home, release=None, *, recover=False):
 
 
 async def finish(home, tx):
+    session = await lifecycle.ready(home, "session")
+    delivery = await lifecycle.ready(home, "delivery")
+    if session["backend"] != tx["backend"] or any(
+            Path(info["python"]) != Path(tx["new"]) for info in (session, delivery)):
+        raise RuntimeError("candidate identity mismatch; maintenance retained")
     save(home / "previous.json", {"python": tx["old"]})
     save(home / "active.json", {"python": tx["new"]})
     await call(home, "delivery", "maintenance", mode=tx["gate"])

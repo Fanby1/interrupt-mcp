@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -29,6 +30,7 @@ jobs:
       - run: python -m pip install watchdog==6.0.0 websockets==15.0.1
       - run: python -m pip install .
       - run: python -m pip wheel --no-deps . -w lab-wheels
+      - run: python experiments/previous_release.py lab-previous
       - run: interrupt init --mode local
       - run: python -m unittest discover -s tests -v
       - run: python experiments/native_isolation.py
@@ -42,6 +44,8 @@ jobs:
           os.environ["LAB_CODEX"] = str(binary.resolve())
           wheel, = pathlib.Path("lab-wheels").glob("interrupt_mcp-*.whl")
           os.environ["LAB_WHEEL"] = str(wheel.resolve())
+          previous, = pathlib.Path("lab-previous").glob("interrupt_mcp-*.whl")
+          os.environ["LAB_PREVIOUS"] = str(previous.resolve())
           subprocess.run([sys.executable, "experiments/probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/session_probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/install_pair.py"], check=True)

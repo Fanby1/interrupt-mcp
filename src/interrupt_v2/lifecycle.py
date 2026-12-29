@@ -36,15 +36,21 @@ async def install(home, binary):
     binary = str(Path(binary).resolve(strict=True))
     native = Native(home)
     with owner(home, "installer"):
+        if (home / "switch.json").exists():
+            raise ValueError("unfinished switch: run recover")
         if manifest.exists():
             raise ValueError("existing registration: inspect status or disable first")
         with owner(home, "session"), owner(home, "delivery"):
             pass
-        state = {"codex": binary, "python": sys.executable, "installed": []}
+        active = home / "active.json"
+        python = json.loads(active.read_text(encoding="utf8"))["python"] if active.exists() else sys.executable
+        state = {"codex": binary, "python": python, "installed": []}
         save(manifest, state)
         try:
             for role in ("session", "delivery"):
-                await asyncio.to_thread(native.install, role, invocation(home, role, binary), True)
+                argv = invocation(home, role, binary)
+                argv[0] = python
+                await asyncio.to_thread(native.install, role, argv, True)
                 state["installed"].append(role)
                 save(manifest, state)
                 await ready(home, role)
@@ -69,6 +75,8 @@ async def remove_registered(home, state, native):
 async def disable(home, mode):
     with owner(home, "installer"):
         manifest = home / "services.json"
+        if (home / "switch.json").exists():
+            raise ValueError("unfinished switch: run recover")
         state = json.loads(manifest.read_text(encoding="utf8"))
         if "delivery" in state["installed"]:
             inventory = await call(home, "delivery", "health")

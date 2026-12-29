@@ -23,6 +23,10 @@ async def exercise(home):
 
     host = Native(home)
     try:
+        if "LAB_PREVIOUS" in os.environ:
+            from interrupt_v2.runner import save
+            first = await cli("stage", os.environ["LAB_PREVIOUS"])
+            save(home / "active.json", {"python": first["python"]})
         result = await cli("enable", "full", "--codex", os.environ["LAB_CODEX"])
         assert result["route"] == "isolated"
         status = await cli("status", "--json")
@@ -83,6 +87,9 @@ subprocess.run([*json.loads(os.environ["INTERRUPT_PUBLISH"]), "done", "one"],
         assert not (await cli("disable", "full", code=2))["disabled"]
         for action in (("upgrade", staged["release"]), ("rollback",)):
             result = await cli(*action)
+            if "LAB_PREVIOUS" in os.environ:
+                assert result["active"]["version"] != result["previous"]["version"]
+                print("Verified release change", result["previous"]["version"], "to", result["active"]["version"])
             health = await cli("status")
             assert health["session"]["backend"] == original["session"]["backend"]
             assert result["active"]["python"] == health["delivery"]["python"] == health["session"]["python"]

@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
+import time
 
 
 def execute(*args, **options):
@@ -129,6 +130,17 @@ class Native:
         name = self.name(role)
         if os.name == "nt":
             windows_task(name)
+            if persistent:
+                from .owner import owner
+                deadline = time.monotonic() + 15
+                while True:
+                    try:
+                        with owner(self.home, role):
+                            return
+                    except RuntimeError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(.25)
             return
         path = self.definition(role, persistent)
         if sys.platform == "darwin":
