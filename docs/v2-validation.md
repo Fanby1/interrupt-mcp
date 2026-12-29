@@ -37,3 +37,9 @@ LAB_CODEX="$HOME/.local/lib/interrupt-mcp/codex" .venv-v2/bin/python experiments
 开发期前台命令为 interrupt session --codex <绝对路径>、interrupt delivery、interrupt status --json 和 interrupt mcp --mode full。Session 使用独立的 v2 配置子目录和每次启动随机的 WebSocket 凭据。Delivery 的正式前台入口目前仅开放给已验证 systemd 用户单元的 Linux。其他平台测试使用显式测试宿主。不要将正式客户端配置切到这些实验入口。
 
 [已安装的 Session 原生探测及 19 项测试](https://github.com/Fanby1/interrupt-mcp/actions/runs/52476954879) 在三端通过。真实 Codex 拒绝无令牌连接，两个认证客户端共享临时线程可见性，未登录时拒绝创建绑定。另以 WebSocket 模拟服务验证准备后切换工作区、活跃回合匹配、完整输入唯一性及历史核对。仍缺真实登录账户的原线程写入、审批归属、桌面断开和接回证据。
+
+## 原生服务安装
+
+[三平台原生服务验收](https://github.com/Fanby1/interrupt-mcp/actions/runs/52478795771) 在 Ubuntu、macOS 和 Windows 的独立日志里均记录了 23 项测试、原生任务隔离和真实服务对安装实验的通过结果，没有跳过系统服务测试。临时服务调用 systemd、launchd 或当前用户计划任务。隔离实验通过独立调度的 Worker 在停止两个模拟服务之后写出结果。安装实验另行验证真实 Session 和 Delivery 可启动、诊断、执行 demo、停用并保留数据库。Windows 采用单独的 Job Object 让 App Server 随 Session 结束。操作见 [Full 隔离试运行](v2-full.md)，取代上文早期仅 Linux 前台可用的限制。
+
+未覆盖登录后自启动、机器重启、真实账号线程接回、用户审批、版本切换及活跃线程检查与新请求之间的竞态。安装不改变旧客户端路由。
