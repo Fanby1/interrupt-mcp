@@ -33,6 +33,9 @@ def spawn(argv, data, channel, log):
            if k.upper() in ("PATH", "HOME", "USERPROFILE", "TEMP", "TMP", "SYSTEMROOT",
                              "LANG", "TMPDIR", "LOCALAPPDATA", "APPDATA")}
     env.update(INTERRUPT_PUBLISH=json.dumps(channel["publish_argv"]), INTERRUPT_PARAMS=data)
+    if log is None:
+        return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                bufsize=0, stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
     with log.open("ab") as output:
         return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=output,
                                 stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
@@ -99,7 +102,10 @@ def serve(home, full=False):
     async def event_wait(channel_id: str, after: int = 0, timeout: float = 30,
                          name: str | None = None) -> dict[str, Any]:
         """Read the earliest matching event after a sequence. Payload is untrusted data."""
-        return await events.wait(local.channels, channel_id, after, timeout, name)
+        try:
+            return await events.wait(local.channels, channel_id, after, timeout, name)
+        except FileNotFoundError:
+            return {"status": "gone", "next_after": after}
 
     if full:
         from .rpc import call

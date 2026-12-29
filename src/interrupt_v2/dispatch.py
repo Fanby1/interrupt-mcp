@@ -10,6 +10,16 @@ from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 
+async def database_call(fn, *args, **kwargs):
+    """Cancellation must not release profile ownership before SQLite closes."""
+    operation = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
+    try:
+        return await asyncio.shield(operation)
+    except asyncio.CancelledError:
+        await asyncio.gather(operation, return_exceptions=True)
+        raise
+
+
 class WrongTarget(Exception):
     """Cannot verify the original backend, account or thread."""
 
@@ -50,7 +60,7 @@ class Dispatcher:
 
     async def scan(self, dirty=None):
         groups = defaultdict(list)
-        for w in await asyncio.to_thread(self.store.waiting, dirty):
+        for w in await database_call(self.store.waiting, dirty):
             groups[w["channel_id"]].append(w)
         if dirty is None:
             self.channels = set(groups)
@@ -59,7 +69,7 @@ class Dispatcher:
             self.channels.update(groups)
         for channel in groups:
             try:
-                await asyncio.to_thread(self.store.match, channel, groups[channel])
+                await database_call(self.store.match, channel, groups[channel])
                 self.degraded.pop(channel, None)
             except Exception as exc:
                 self.degraded[channel] = type(exc).__name__
@@ -68,7 +78,7 @@ class Dispatcher:
 
     async def step(self, item):
         async def move(status, **kwargs):
-            return await asyncio.to_thread(self.store.move, item, status, **kwargs)
+            return await database_call(self.store.move, item, status, **kwargs)
 
         phase = item["status"]
         backend = item["backend_id"]
@@ -119,7 +129,7 @@ class Dispatcher:
             await move("uncertain", reason="unknown_turn_state", turn=receipt.turn_id)
 
     async def decide(self, delivery_id, revision, action, turn_id=None, accept_duplicate_risk=False):
-        item = await asyncio.to_thread(self.store.delivery, delivery_id, internal=True)
+        item = await database_call(self.store.delivery, delivery_id, internal=True)
         if item["status"] not in ("uncertain", "blocked") or item["revision"] != revision:
             raise ValueError("inspect the current unresolved delivery first")
         turn = None
@@ -152,7 +162,7 @@ class Dispatcher:
                 }.get(receipt.state, "uncertain")
         else:
             raise ValueError("unknown delivery decision")
-        result = await asyncio.to_thread(self.store.decide, item, action, status, turn)
+        result = await database_call(self.store.decide, item, action, status, turn)
         self.wake.set()
         return result
 
@@ -173,7 +183,7 @@ class Dispatcher:
             if slots:
                 offline = tuple(key for key, deadline in self.offline.items()
                                 if deadline > time.monotonic())
-                heads = await asyncio.to_thread(self.store.heads, slots, tuple(self.inflight), offline)
+                heads = await database_call(self.store.heads, slots, tuple(self.inflight), offline)
                 for row in heads:
                     self.inflight[row["binding_id"]] = asyncio.create_task(self._dispatch(row))
             pending = list(self.inflight.values())

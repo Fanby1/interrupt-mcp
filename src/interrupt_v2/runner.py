@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import time
+import threading
 import uuid
 
 import psutil
@@ -26,6 +27,24 @@ def save(path, data):
             os.close(fd)
 
 
+def drain(stream, path, errors, limit=4 * 1024 * 1024):
+    """Keep one previous segment. A failed log write must not stall the child."""
+    size = 0
+    with stream:
+        while chunk := stream.read(min(65536, limit)):
+            if errors:
+                continue
+            try:
+                if size + len(chunk) > limit:
+                    os.replace(path, path.with_suffix(".log.1"))
+                    size = 0
+                with path.open("ab") as output:
+                    output.write(chunk)
+                size += len(chunk)
+            except OSError as exc:
+                errors.append(type(exc).__name__)
+
+
 def main(directory):
     spec = json.loads((directory / "spec.json").read_text(encoding="utf8"))
     identity = dict(run_id=spec["run_id"], attempt=1)
@@ -34,11 +53,14 @@ def main(directory):
     save(directory / "intent.json", dict(identity, runner=os.getpid(),
                                          runner_birth=psutil.Process().create_time(), started=time.time()))
     try:
-        proc = spawn(*spec["job"], spec["channel"], directory / "worker.log")
+        proc = spawn(*spec["job"], spec["channel"], None)
     except OSError as exc:
         save(directory / "result.json", dict(identity, status="launch_failed",
                                             error=type(exc).__name__, exit_code=None))
         return
+    errors = []
+    log = threading.Thread(target=drain, args=(proc.stdout, directory / "worker.log", errors), daemon=True)
+    log.start()
     try:
         birth = psutil.Process(proc.pid).create_time()
     except psutil.Error:
@@ -53,8 +75,12 @@ def main(directory):
             proc.terminate()
             stopped = True
         time.sleep(.1)
+    log.join(timeout=2)
+    if log.is_alive():
+        errors.append("inherited_output_handle")
     status = "cancelled" if stopped else "completed" if code == 0 else "failed"
-    save(directory / "result.json", dict(identity, exit_code=code, status=status, finished=time.time()))
+    save(directory / "result.json", dict(identity, exit_code=code, status=status, finished=time.time(),
+                                         error=errors[0] if errors else None))
 
 
 if __name__ == "__main__":

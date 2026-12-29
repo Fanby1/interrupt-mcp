@@ -4,7 +4,7 @@ import logging
 import sys
 
 from .control import Control
-from .dispatch import Dispatcher
+from .dispatch import Dispatcher, database_call
 from .owner import owner
 from .rpc import listen
 from .runs import Runs
@@ -23,29 +23,32 @@ class Delivery:
             return {"python": sys.executable, "state": "ready" if self.ready else "recovering",
                     "degraded": dict(list(self.dispatch.degraded.items())[:20]), "actions": ["notify"],
                     "last_scan": self.dispatch.last_scan, "inflight": len(self.dispatch.inflight),
-                    **await asyncio.to_thread(self.store.inventory)}
+                    **await database_call(self.store.inventory)}
         if not self.ready:
             raise ValueError("recovering")
         if method == "maintenance":
-            result = await asyncio.to_thread(self.store.inventory, params["mode"])
+            result = await database_call(self.store.inventory, params["mode"])
             self.dispatch.changed()
             self.launch.set()
             return result
+        if method in ("seal", "prune"):
+            from .retention import seal, prune
+            return await database_call(seal if method == "seal" else prune, self.store, **params)
         if method == "inspect":
-            return await asyncio.to_thread(self.store.delivery, params["delivery_id"])
+            return await database_call(self.store.delivery, params["delivery_id"])
         if method == "decide":
             return await self.dispatch.decide(**params)
         if method == "list":
-            return await asyncio.to_thread(self.store.listing, **params)
+            return await database_call(self.store.listing, **params)
         if method == "bind":
             identity = await self.dispatch.backend.verify(params["thread_id"])
-            return await asyncio.to_thread(self.store.bind, *identity)
+            return await database_call(self.store.bind, *identity)
         actions = {"run_start": self.store.run_start, "run_stop": self.runs.stop,
                    "run_get": self.runs.get, "watch_once": self.store.watch_once,
                    "watch_get": self.store.watch_get, "watch_cancel": self.store.watch_cancel}
         if method not in actions:
             raise ValueError("unknown method")
-        result = await asyncio.to_thread(actions[method], **params)
+        result = await database_call(actions[method], **params)
         if method in ("watch_once", "watch_cancel", "run_start"):
             self.dispatch.changed()
         if method in ("run_start", "run_stop"):
@@ -56,7 +59,7 @@ class Delivery:
         while True:
             self.launch.clear()
             try:
-                await asyncio.to_thread(self.runs.reconcile)
+                await database_call(self.runs.reconcile)
             except Exception:
                 logging.exception("worker reconciliation failed")
             try:
@@ -66,7 +69,7 @@ class Delivery:
 
     async def run(self):
         async with listen(self.store.home, "delivery", self.handle):
-            await asyncio.to_thread(self.runs.reconcile)
+            await database_call(self.runs.reconcile)
             await self.dispatch.scan()
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(self.monitor())

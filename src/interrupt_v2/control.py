@@ -66,6 +66,8 @@ class Control:
             elif version != SCHEMA_VERSION:
                 raise RuntimeError("unknown control database version")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS sealed_channels(channel_id TEXT PRIMARY KEY,
+                       last_seq INTEGER NOT NULL, sealed_at REAL NOT NULL, removed_at REAL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS prior_inputs(delivery_id TEXT REFERENCES deliveries(delivery_id),
                        revision INTEGER, prompt TEXT NOT NULL, turn_id TEXT, PRIMARY KEY(delivery_id,revision))""")
             db.execute("CREATE TABLE IF NOT EXISTS service_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -143,6 +145,8 @@ class Control:
             raise ValueError("invalid after")
         if name is not None and (not isinstance(name, str) or not name.strip() or len(name) > 200):
             raise ValueError("invalid event name")
+        if db.execute("SELECT 1 FROM sealed_channels WHERE channel_id=?", (channel_id,)).fetchone():
+            raise ValueError("channel sealed")
         binding = target["binding_id"]
         one(db, "SELECT binding_id FROM bindings WHERE binding_id=?", (binding,))
         watch = uuid4().hex

@@ -31,6 +31,11 @@ def main():
     group.add_argument("--pause", dest="operation", action="store_const", const="paused")
     group.add_argument("--drain", dest="operation", action="store_const", const="draining")
     commands.add_parser("maintenance").add_argument("mode", choices=["open", "draining", "paused"])
+    commands.add_parser("seal").add_argument("channel_id")
+    prune = commands.add_parser("prune")
+    choice = prune.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--dry-run", action="store_true")
+    choice.add_argument("--channel", dest="channel_id")
     actions = commands.add_parser("deliveries").add_subparsers(dest="action", required=True)
     actions.add_parser("list")
     actions.add_parser("inspect").add_argument("delivery_id")
@@ -95,6 +100,12 @@ def main():
     elif args.command == "maintenance":
         from .rpc import call
         print(json.dumps(asyncio.run(call(home, "delivery", "maintenance", mode=args.mode))))
+    elif args.command in ("seal", "prune"):
+        from .rpc import call
+        params = dict(channel_id=args.channel_id)
+        if args.command == "prune":
+            params["dry_run"] = args.dry_run
+        print(json.dumps(asyncio.run(call(home, "delivery", args.command, **params))))
     elif args.command == "deliveries" and args.action != "list":
         from .rpc import call
         params = {k: v for k, v in vars(args).items() if k not in ("home", "command")}
