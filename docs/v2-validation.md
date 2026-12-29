@@ -198,3 +198,7 @@ xvfb-run -a python experiments/vscode_probe.py --terminal-handoff
 Linux 离线实验使用独立的测试提供商配置，原生后端只查询配置和线程，不向该地址发送模型请求。开放前、提交后恢复和回退均核对后端与账号或提供商配置代次。已提交后替换测试凭据，恢复拒绝开放并保留日志，恢复原测试配置后成功继续。日志不记录测试令牌。
 
 cutover rehearse 单元测试覆盖持有安装锁、从私有后端复查、初检后出现待办、身份变化及无法还原的启动器。本机使用独立候选和实际第三方配置做只读初检，计划匹配，终端证据有效。旧订阅、未决回执、活动线程与未验证的 Desktop 阻止进入冻结阶段。
+
+本机正向验证命令为 `LAB_LEGACY=1 LAB_CODEX=/absolute/path/to/codex python experiments/locked_plan.py`，要求 Linux 用户级 systemd、仓库 v1 虚拟环境、已安装 v2 的测试解释器和 pexpect。在独立目录运行真实 v1 路由和投递监督进程、v2 双服务与终端审批实验。测试脚本将只读的 systemd 单元及 scope 名称映射到临时命名空间，配置和套接字指向临时目录。空闲时初检得到 snapshot_idle，锁内复查得到 rehearsed_idle，释放锁后再次通过公共套接字访问旧服务。该结果只覆盖隔离的终端环境。
+
+[95c7edf 三平台验证](https://github.com/Fanby1/interrupt-mcp/actions/runs/52510456394) 各平台运行 71 项测试，系统专用项按平台跳过。Ubuntu 额外验证了凭据变化阻止开放、提交后与开放后两次中断的向前恢复和核对后回退。双服务强停恢复单次耗时为 Ubuntu 3.72 秒、macOS 8.60 秒、Windows 57.08 秒。locked_plan.py 只在 Linux 本机单独执行。
