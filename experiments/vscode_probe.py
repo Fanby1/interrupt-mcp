@@ -11,8 +11,9 @@ from unittest.mock import patch
 
 from interrupt_v2 import gateway
 from interrupt_v2.runner import save
-from provider_probe import pair, session, create, publish, rpc
+from provider_probe import pair, session, rpc
 from approval_probe import respond
+import thread_tools
 
 
 @asynccontextmanager
@@ -45,16 +46,12 @@ async def background_turn(home, workspace, info, thread, pending, methods):
     if not pending:
         yield None
         return
-    target = await rpc.call(home, "delivery", "bind", thread_id=thread)
-    channel = create(home / "channels")["channel_id"]
-    watch = await rpc.call(home, "delivery", "watch_once", channel_id=channel,
-                           request_id="test", target=target, after=0, name="test")
+    watch = await thread_tools.subscribe(home, info, thread)
     marker = workspace / "approval-marker"
 
     async def status():
         return await rpc.call(home, "delivery", "watch_get", **watch)
 
-    publish(home / "channels", channel, "test", "one", {})
     async with asyncio.timeout(25):
         while not (state := await status()).get("action_required"):
             assert state["status"] in ("waiting", "queued", "submitting", "tracking"), (state["status"], state.get("last_error"))
@@ -80,6 +77,7 @@ async def background_turn(home, workspace, info, thread, pending, methods):
             while (final := await status())["status"] == "tracking":
                 await asyncio.sleep(.25)
             history = await client.request("thread/read", threadId=thread, includeTurns=True)
+            await thread_tools.verify(client, thread, watch, final)
             first, last = history["thread"]["turns"]
             assert first["status"] == "completed" and last["id"] == turn
             assert not marker.exists() and not final.get("action_required")

@@ -260,3 +260,9 @@ Linux 分别以 Desktop 内置 Codex、VS Code 模式的独立 Codex 执行 --re
 ### 分辨 v1 监听状态
 
 Linux 下用 `python experiments/legacy_drain.py` 只读检查默认订阅库、事件库和 /proc/locks。按订阅游标后的首个事件匹配回执，只输出分组计数。listener_lock 表示该订阅对应文件上观察到排他锁，cursor_lock 是线程在该通道共用的游标锁。单独用 preflight --receipts 核对回合状态。锁表和数据库采样并非原子操作，未观察到锁不能证明任务可删除。此命令不改变切换门槛。用临时 SQLite 数据和实际 flock 检查过乱序事件、其他事件的回执、锁持有与释放及缺少回合 ID。
+
+### 从客户端创建的线程调用 Full MCP
+
+unattended_probe.py 和 desktop_roundtrip.py 现在共用 thread_tools.py。终端、Desktop 或 VS Code 创建线程并断开后，测试通过独立 App Server 连接在原线程上调用 mcpServer/tool/call。绑定仍由 Session 核验。使用 channel_open 和 watch_once 建立订阅，断开后以同一请求 ID 重试，要求返回相同的订阅 ID。按工具返回的 publish_argv 两次独立发布相同事件，两次均返回 seq=1。原客户端接回处理审批后，watch_get 须与 Delivery 直接查询的终态完全一致，历史只能多出一个后台回合。
+
+本机 Linux 终端、Desktop 和 VS Code 均通过，测试使用回环模型。MCP 请求由测试连接明确发起，未验证远端模型会自主选择这些工具。此前生成的接回验收记录不单独证明工具调用。

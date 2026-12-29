@@ -12,7 +12,8 @@ from unittest.mock import patch
 from websockets.asyncio.client import connect
 
 from approval_probe import respond
-from provider_probe import create, pair, publish, rpc, session
+import thread_tools
+from provider_probe import pair, rpc, session
 
 
 async def decline(home, tid, state):
@@ -96,11 +97,7 @@ async def probe(home, work, tui=False):
                         start = await client.request("thread/start", cwd=str(work), sandbox="read-only",
                                                      approvalPolicy="on-request", ephemeral=False)
                         tid = start["thread"]["id"]
-                    target = await rpc.call(home, "delivery", "bind", thread_id=tid)
-                    channel = create(home / "channels")["channel_id"]
-                    watch = await rpc.call(home, "delivery", "watch_once", channel_id=channel,
-                                           request_id="test", target=target, after=0, name="test")
-                publish(home / "channels", channel, "test", "one", {})
+                watch = await thread_tools.subscribe(home, info, tid)
                 async def status():
                     return await rpc.call(home, "delivery", "watch_get", **watch)
 
@@ -124,6 +121,7 @@ async def probe(home, work, tui=False):
                 assert not final.get("action_required")
                 assert final["turn_id"] == state["turn_id"]
                 async with session.connection(info) as reader:
+                    await thread_tools.verify(reader, tid, watch, final)
                     history = await reader.request("thread/read", threadId=tid, includeTurns=True)
                     turns = history["thread"]["turns"]
                     assert len(turns) == (2 if tui else 1)
