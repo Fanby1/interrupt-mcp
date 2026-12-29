@@ -16,6 +16,7 @@ def main():
     commands.add_parser("mcp").add_argument("--mode", choices=["local", "full"], default="local")
     commands.add_parser("session").add_argument("--codex", required=True)
     commands.add_parser("delivery")
+    commands.add_parser("preflight")
     commands.add_parser("bridge")
     commands.add_parser("provider").add_argument("--config", required=True)
     commands.add_parser("connect").add_argument("args", nargs=argparse.REMAINDER)
@@ -55,8 +56,15 @@ def main():
     commands.add_parser("recover")
     args = parser.parse_args()
     home = Path(args.home or os.getenv("INTERRUPT_V2_HOME") or user_state_path("interrupt-v2", appauthor=False)).resolve()
-    home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if args.command == "stage":
+    if args.command != "preflight":
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if args.command == "preflight":
+        from .preflight import inspect
+        result = asyncio.run(inspect())
+        print(json.dumps(result, indent=2))
+        if result["state"] == "blocked":
+            raise SystemExit(2)
+    elif args.command == "stage":
         from .releases import stage
         print(json.dumps(stage(home, args.wheel)))
     elif args.command in ("upgrade", "rollback", "recover"):
