@@ -1,4 +1,4 @@
-"""Manual Unix PTY check with an isolated real Codex TUI and optional live turns."""
+"""Cross-platform PTY check with an isolated real Codex TUI and optional live turns."""
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
@@ -9,7 +9,14 @@ import secrets
 import sys
 import tempfile
 
-import pexpect
+if os.name == "nt":
+    from winpty import Backend, PtyProcess
+
+    class WindowsTerminal(PtyProcess):
+        def send(self, text):
+            return self.write(text)
+else:
+    import pexpect
 
 from provider_probe import pair, provider, rpc, session, create, publish
 from interrupt_v2.runner import save
@@ -17,19 +24,28 @@ from interrupt_v2.runner import save
 
 @asynccontextmanager
 async def terminal(home, *args):
-    child = pexpect.spawn(sys.executable, ["-Im", "interrupt_v2.cli", "--home", str(home),
-                          "connect", *args], dimensions=(42, 130), encoding="utf8",
-                          codec_errors="replace", env=dict(os.environ, TERM="xterm-256color"))
+    argv = ["-Im", "interrupt_v2.cli", "--home", str(home), "connect", *args]
+    options = dict(dimensions=(42, 130), env=dict(os.environ, TERM="xterm-256color"))
+    if os.name == "nt":
+        child = WindowsTerminal.spawn([sys.executable, *argv], backend=Backend.ConPTY, **options)
+    else:
+        child = pexpect.spawn(sys.executable, argv, encoding="utf8", codec_errors="replace", **options)
     screen = []
 
     async def pump():
         while True:
-            try:
-                data = await asyncio.to_thread(child.read_nonblocking, 65536, .2)
-            except pexpect.TIMEOUT:
-                continue
-            except pexpect.EOF:
-                return
+            if os.name == "nt":
+                try:
+                    data = await asyncio.to_thread(child.read, 65536)
+                except EOFError:
+                    return
+            else:
+                try:
+                    data = await asyncio.to_thread(child.read_nonblocking, 65536, .2)
+                except pexpect.TIMEOUT:
+                    continue
+                except pexpect.EOF:
+                    return
             if "\x1b[6n" in data:
                 child.send("\x1b[1;1R")
             screen.append(data)

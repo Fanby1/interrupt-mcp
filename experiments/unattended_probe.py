@@ -46,6 +46,7 @@ async def start_terminal(home, info, work):
     async with terminal(home) as (child, _), session.connection(info) as client:
         while not (threads := (await client.request("thread/loaded/list"))["data"]):
             await asyncio.sleep(.25)
+        print("Terminal created thread", flush=True)
         tid, = threads
         thread = (await client.request("thread/read", threadId=tid, includeTurns=False))["thread"]
         assert Path(thread["cwd"]).resolve() == work
@@ -58,6 +59,7 @@ async def start_terminal(home, info, work):
                 result = await client.request("thread/read", threadId=tid, includeTurns=True)
                 turns = result["thread"]["turns"]
                 if turns and turns[0]["status"] == "completed":
+                    print("Terminal warmup completed", flush=True)
                     return tid
             except session.ProtocolError:
                 pass
@@ -69,7 +71,9 @@ async def decline_terminal(home, tid):
     async with terminal(home, "resume", tid) as (child, screen):
         while True:
             text = re.sub(r"\x1b\[[0-9;?<>]*[a-zA-Z~]", "", "".join(screen))
-            if "approval-marker" in text and "esc to cancel" in text:
+            normalized = "".join(text.lower().split())
+            if "approval-marker" in normalized and "esctocancel" in normalized:
+                print("Terminal displayed pending approval", flush=True)
                 break
             await asyncio.sleep(.25)
         child.send("\x1b")
@@ -109,6 +113,7 @@ async def probe(home, work, tui=False):
                 assert health["action_required"] == {"waiting_on_approval": 1}
                 assert not (work / "approval-marker").exists()
                 if tui:
+                    print("Reconnecting terminal for approval", flush=True)
                     await decline_terminal(home, tid)
                 else:
                     await decline(home, tid, state)
