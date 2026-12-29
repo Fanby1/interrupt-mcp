@@ -110,6 +110,44 @@ class Dispatcher:
         else:
             await move("uncertain", reason="unknown_turn_state", turn=receipt.turn_id)
 
+    async def decide(self, delivery_id, revision, action, turn_id=None, accept_duplicate_risk=False):
+        item = await asyncio.to_thread(self.store.delivery, delivery_id, internal=True)
+        if item["status"] not in ("uncertain", "blocked") or item["revision"] != revision:
+            raise ValueError("inspect the current unresolved delivery first")
+        turn = None
+        if action == "abandon":
+            status = "abandoned"
+        elif action == "resend":
+            if accept_duplicate_risk is not True or item["status"] != "uncertain":
+                raise ValueError("manual resend requires explicit duplicate-risk acceptance")
+            await self.backend.prepare(item)
+            status = "queued"
+        elif action == "recheck" and item["status"] == "blocked" and not item["mode"]:
+            # No submission intent was ever written. Revalidate before admission.
+            await self.backend.prepare(item)
+            status = "queued"
+        elif action in ("recheck", "associate"):
+            if action == "associate":
+                if not turn_id:
+                    raise ValueError("turn_id required")
+                item["candidate_turn"] = turn_id
+            receipt = await self.backend.lookup(item)
+            if not receipt or not receipt.turn_id or (
+                    item["turn_id"] and item["turn_id"] != receipt.turn_id) or (
+                    item["mode"] == "steer" and item["expected_turn"] != receipt.turn_id) or (
+                    action == "associate" and turn_id != receipt.turn_id):
+                status = "uncertain"
+            else:
+                turn = receipt.turn_id
+                status = "accepted" if item["mode"] == "steer" else {
+                    "running": "tracking", "completed": "completed", "failed": "turn_failed"
+                }.get(receipt.state, "uncertain")
+        else:
+            raise ValueError("unknown delivery decision")
+        result = await asyncio.to_thread(self.store.decide, item, action, status, turn)
+        self.wake.set()
+        return result
+
     async def tick(self):
         async with self.lock:
             heads = await asyncio.to_thread(self.store.heads)

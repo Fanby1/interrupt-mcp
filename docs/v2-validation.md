@@ -57,3 +57,9 @@ LAB_CODEX="$HOME/.local/lib/interrupt-mcp/codex" .venv-v2/bin/python experiments
 Linux 本机另行使用 experiments/live_reconnect.py 手动测试已有共享后端。首次连接只创建独立的临时工作区及新的持久测试线程。第二次连接发起一次真实模型调用后断开。第三次连接核对唯一回合、回合 ID 和随机回执，再归档测试线程。实验通过。脚本只在显式传入 --socket 时运行，消耗模型额度，不在 CI 运行。此证据属于已有后端，不证明 v2 已获得该账户身份。
 
 独立 v2 配置下原生 CLI 实测可进入登录界面。已有自定义提供方没有返回活跃 ChatGPT 用户及工作区 ID，因而自动绑定仍受限。不能把配置名称、URL、令牌摘要或仅能连接 socket 当成已验证的账户身份。正式服务暂不切换。
+
+## 第三方提供商与未决记录
+
+[三端提供商探测](https://github.com/Fanby1/interrupt-mcp/actions/runs/52484761850) 在每端通过了 34 项测试，并通过真实 Codex 的 modelProvider/list 和 thread/read 核对测试提供商及临时线程。CI 使用不可访问的示例地址和虚构凭据，不发模型请求。
+
+Linux 另以 experiments/provider_probe.py --live 使用本机明确选定的第三方配置。临时 Session 和 Delivery 完成绑定，首次客户端离线后发布随机回执，状态由 waiting 经 tracking 到 completed。接回同一线程后核对到一个完成的回合、相符的回合 ID 与模型回复。测试未操作正式线程，也没有激活 Goal。此结果解决了此前的第三方账户接口限制，不能替代桌面端或审批流实测。另在本机通过了三项人工决策测试，覆盖重新核对、显式重发与放弃。

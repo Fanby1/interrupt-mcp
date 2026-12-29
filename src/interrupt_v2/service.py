@@ -30,6 +30,10 @@ class Delivery:
             self.dispatch.changed()
             self.launch.set()
             return result
+        if method == "inspect":
+            return await asyncio.to_thread(self.store.delivery, params["delivery_id"])
+        if method == "decide":
+            return await self.dispatch.decide(**params)
         if method == "list":
             return await asyncio.to_thread(self.store.listing, **params)
         if method == "bind":

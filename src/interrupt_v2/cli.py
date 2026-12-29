@@ -31,7 +31,18 @@ def main():
     group.add_argument("--pause", dest="operation", action="store_const", const="paused")
     group.add_argument("--drain", dest="operation", action="store_const", const="draining")
     commands.add_parser("maintenance").add_argument("mode", choices=["open", "draining", "paused"])
-    for table in ("runs", "watches", "deliveries"):
+    actions = commands.add_parser("deliveries").add_subparsers(dest="action", required=True)
+    actions.add_parser("list")
+    actions.add_parser("inspect").add_argument("delivery_id")
+    for action in ("recheck", "associate", "abandon", "resend"):
+        decision = actions.add_parser(action)
+        decision.add_argument("delivery_id")
+        decision.add_argument("--revision", type=int, required=True)
+        if action == "associate":
+            decision.add_argument("--turn-id", required=True)
+        if action == "resend":
+            decision.add_argument("--accept-duplicate-risk", action="store_true", required=True)
+    for table in ("runs", "watches"):
         commands.add_parser(table).add_argument("action", choices=["list"])
     commands.add_parser("stage").add_argument("wheel")
     commands.add_parser("upgrade").add_argument("release")
@@ -84,6 +95,11 @@ def main():
     elif args.command == "maintenance":
         from .rpc import call
         print(json.dumps(asyncio.run(call(home, "delivery", "maintenance", mode=args.mode))))
+    elif args.command == "deliveries" and args.action != "list":
+        from .rpc import call
+        params = {k: v for k, v in vars(args).items() if k not in ("home", "command")}
+        method = "inspect" if args.action == "inspect" else "decide"
+        print(json.dumps(asyncio.run(call(home, "delivery", method, **params)), indent=2))
     elif args.command in ("runs", "watches", "deliveries"):
         from .rpc import call
         print(json.dumps(asyncio.run(call(home, "delivery", "list", table=args.command))))

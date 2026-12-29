@@ -58,3 +58,32 @@ Session 在启动本机 Codex 时通过命令行配置独立的 Full MCP，避�
 - `interrupt --home PROFILE mcp --mode full` 供直接使用 MCP 的客户端注册。当前只支持 notify 动作，绑定必须由已验证的 Session 确认。没有可验证身份时仍可使用本地事件和受管任务。
 
 升级时已有客户端可能断线，重新执行 connect 或重启对应的适配器。尚未完成 VS Code 和 Desktop 正式配置切换，也没有自动接管旧版线程。
+
+## 选择第三方模型提供商
+
+v2 支持显式选择独立的 Responses API 提供商。默认仍使用 ChatGPT 的用户与工作区身份。自定义模式不要求登录 ChatGPT，也不会在账户验证失败时自动启用。
+
+在未启动服务的独立 PROFILE 中执行以下命令。CONFIG 是本机已有 Codex config.toml 的绝对路径。
+
+```sh
+interrupt --home PROFILE provider --config CONFIG
+interrupt --home PROFILE enable full --codex CODEX
+interrupt --home PROFILE doctor --mode full
+```
+
+确认 identity_source 为 provider_profile、binding_available 为 true。account_identifiable 只表示 ChatGPT 账户核对结果。第三方模式用显式选择的本地配置代替 ChatGPT 账号边界，核对后端 ID、提供商、HTTPS 地址、配置代次和目标线程的 modelProvider。无法识别提供商在同一份凭据背后自行进行的账户重映射。使用独立可信的本机用户环境。
+
+配置需要设置 model、model_provider 以及对应的 model_providers 表。支持 wire_api 为 responses，requires_openai_auth 为 false，凭据由 experimental_bearer_token 或服务环境中的 env_key 提供。可配置 http_headers 或 env_http_headers。只支持 HTTPS，无内嵌用户名、查询串和片段。未支持的选项会造成显式错误。系统服务不一定继承终端的环境变量。
+
+Session 从原配置读取当前选中的提供商。凭据通过子进程环境交给 Codex，不写入注册命令或 provider.json。该目录仅保存源路径、随机配置代次和带密钥的变化校验信息。不要共享运行目录、进程环境或原配置。变更地址、密钥或请求头后，原绑定受阻。重新选择会产生新的配置代次，旧订阅不会偷偷转移。使用隔离配置验证新绑定后再切换。
+
+## 核对不确定投递
+
+先运行 `deliveries list` 和 `deliveries inspect ID` 查看状态、线程、事件序号、最近 50 条记录和 revision。以下操作只在 blocked 或 uncertain 状态下接受，所有命令前面加上 `interrupt --home PROFILE`。
+
+- `deliveries recheck ID --revision N` 重新核对原回合。提交前身份阻塞的任务在身份重新验证后可以继续排队。已提交但结果未知的任务只查证据。
+- `deliveries associate ID --revision N --turn-id TURN` 只接受同一目标和完全匹配的原始输入。无法确认时继续保留未决状态。
+- `deliveries abandon ID --revision N` 放弃本条未决投递，解除同线程队列阻塞。不会撤销已经发生的外部操作。
+- `deliveries resend ID --revision N --accept-duplicate-risk` 仅用于明确接受重复执行风险的 uncertain 记录。使用新标记，保留旧输入和决策记录。服务维护期间拒绝重发。
+
+每次操作后重新读取 revision。过期的决策将被拒绝。人工处理接口不暴露为 MCP 工具。

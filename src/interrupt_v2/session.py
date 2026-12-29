@@ -205,9 +205,11 @@ class Backend:
                 raise WrongTarget
             matches = []
             for turn in history["thread"]["turns"]:
+                if item.get("candidate_turn") and turn["id"] != item["candidate_turn"]:
+                    continue
                 if item["turn_id"] and turn["id"] != item["turn_id"]:
                     continue
-                if item["turn_id"] or any(
+                if (item["turn_id"] and not item.get("candidate_turn")) or any(
                         part.get("type") == "text" and part.get("text") == item["prompt"]
                         for entry in turn["items"] if entry.get("type") == "userMessage"
                         for part in entry["content"]):

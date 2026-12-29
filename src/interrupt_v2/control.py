@@ -66,6 +66,8 @@ class Control:
             elif version != SCHEMA_VERSION:
                 raise RuntimeError("unknown control database version")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS prior_inputs(delivery_id TEXT REFERENCES deliveries(delivery_id),
+                       revision INTEGER, prompt TEXT NOT NULL, turn_id TEXT, PRIMARY KEY(delivery_id,revision))""")
             db.execute("CREATE TABLE IF NOT EXISTS service_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
     @staticmethod
@@ -238,3 +240,42 @@ class Control:
                 db.execute("UPDATE watches SET status=? WHERE delivery_id=?", (status, key))
                 db.execute("INSERT INTO attempts VALUES(?,?,?,?)", (key, status, time.time(), reason))
             return bool(changed)
+
+    def delivery(self, delivery_id, *, internal=False):
+        with self.transaction(False) as db:
+            row = one(db, """SELECT d.*,b.backend_id,b.account_ref,b.thread_id,
+                (SELECT max(rowid) FROM attempts WHERE delivery_id=d.delivery_id) AS revision
+                FROM deliveries d JOIN bindings b USING(binding_id) WHERE d.delivery_id=?""", (delivery_id,))
+            if not internal:
+                row.pop("prompt")
+                row.pop("account_ref")
+                row["attempts"] = [dict(r) for r in db.execute("""SELECT rowid AS revision,stage,created,reason
+                    FROM attempts WHERE delivery_id=? ORDER BY rowid DESC LIMIT 50""", (delivery_id,))]
+            return row
+
+    def decide(self, item, action, status, turn=None):
+        """Apply exactly the decision the operator inspected, even across concurrent sessions."""
+        key = item["delivery_id"]
+        with self.transaction() as db:
+            current = one(db, """SELECT status,(SELECT max(rowid) FROM attempts WHERE delivery_id=?) AS revision
+                FROM deliveries WHERE delivery_id=?""", (key, key))
+            if current["status"] not in ("blocked", "uncertain") or current["revision"] != item["revision"]:
+                raise ValueError("stale decision; inspect again")
+            if status == "queued" and self.gate(db) != "open":
+                raise ValueError("maintenance in progress")
+            if action == "resend":
+                # Retain the logical delivery and unique event key. A new envelope
+                # prevents a receipt from the old attempt matching this one.
+                attempt = uuid4().hex
+                prefix, data = item["prompt"].split("\n", 1)
+                prompt = prefix + "\n" + encode(dict(json.loads(data), manual_attempt=attempt))
+                db.execute("""INSERT INTO prior_inputs(delivery_id,revision,prompt,turn_id)
+                              VALUES(?,?,?,?)""", (key, item["revision"], item["prompt"], item["turn_id"]))
+                db.execute("""UPDATE deliveries SET prompt=?,mode=NULL,expected_turn=NULL,
+                              turn_id=NULL WHERE delivery_id=?""", (prompt, key))
+            db.execute("""UPDATE deliveries SET status=?,turn_id=coalesce(?,turn_id),
+                          due=0,failures=0,last_error=? WHERE delivery_id=?""",
+                       (status, turn, "no_matching_evidence" if status == "uncertain" else None, key))
+            db.execute("UPDATE watches SET status=? WHERE delivery_id=?", (status, key))
+            db.execute("INSERT INTO attempts VALUES(?,?,?,?)", (key, status, time.time(), "manual:" + action))
+        return self.delivery(key)

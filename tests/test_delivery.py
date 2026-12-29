@@ -268,3 +268,59 @@ asyncio.run(Dispatcher(Control(root),Backend()).tick())
         self.assertNotIn("prompt", recovered.listing("deliveries")["items"][0])
         recovered.inventory("open")
         self.watch("another")
+
+    async def missing_receipt(self):
+        watch = self.watch("missing")
+        self.emit("a")
+        await self.dispatch.scan()
+        item, = self.store.heads()
+        self.store.move(item, "submitting", mode="start")
+        await self.dispatch.tick()
+        inspected = self.store.delivery(item["delivery_id"])
+        self.assertNotIn("prompt", inspected)
+        self.assertEqual(inspected["status"], "uncertain")
+        return watch, item, inspected["revision"]
+
+    async def test_manual_recheck_never_resubmits(self):
+        watch, item, revision = await self.missing_receipt()
+        key = item["delivery_id"]
+        checked = await self.dispatch.decide(key, revision, "recheck")
+        self.assertEqual(checked["status"], "uncertain")
+        with self.assertRaises(ValueError):
+            await self.dispatch.decide(key, revision, "abandon")
+        self.backend.inputs.append(json.loads(item["prompt"].split("\n")[1]))
+        checked = await self.dispatch.decide(key, checked["revision"], "associate", turn_id="wrong")
+        self.assertEqual(checked["status"], "uncertain")
+        checked = await self.dispatch.decide(key, checked["revision"], "associate", turn_id="turn")
+        self.assertEqual(checked["turn_id"], "turn")
+        self.assertEqual(self.status(watch), "completed")
+        await self.dispatch.tick()
+        self.assertEqual(len(self.backend.inputs), 1)
+
+    async def test_manual_resend_needs_risk_flag_and_fresh_revision(self):
+        watch, item, revision = await self.missing_receipt()
+        key = item["delivery_id"]
+        with self.assertRaises(ValueError):
+            await self.dispatch.decide(key, revision, "resend")
+        decision = await self.dispatch.decide(key, revision, "resend", accept_duplicate_risk=True)
+        self.assertEqual(decision["attempts"][0]["reason"], "manual:resend")
+        with self.assertRaises(ValueError):
+            await self.dispatch.decide(key, revision, "resend", accept_duplicate_risk=True)
+        await self.dispatch.tick()
+        self.assertIn("manual_attempt", self.backend.inputs[0])
+        self.assertEqual(self.status(watch), "completed")
+        with self.store.transaction(False) as db:
+            self.assertEqual(db.execute("SELECT prompt FROM prior_inputs").fetchone()[0], item["prompt"])
+
+    async def test_abandon_releases_only_its_queue(self):
+        old, item, revision = await self.missing_receipt()
+        next_watch = self.watch("next", "b")
+        self.emit("b")
+        await self.dispatch.scan()
+        await self.dispatch.tick()
+        self.assertEqual(self.backend.inputs, [])
+        await self.dispatch.decide(item["delivery_id"], revision, "abandon")
+        await self.dispatch.tick()
+        self.assertEqual(self.status(old), "abandoned")
+        self.assertEqual(self.status(next_watch), "completed")
+        self.assertEqual([r["event"]["name"] for r in self.backend.inputs], ["b"])
