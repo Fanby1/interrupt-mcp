@@ -15,6 +15,7 @@ async def relay(front, back, owners):
     pending = {}
     owned = set()
     questions = {}
+    paths = {}
 
     def claim(thread):
         if not isinstance(thread, str) or not thread:
@@ -43,7 +44,14 @@ async def relay(front, back, owners):
                 thread = params.get("threadId")
                 if method in ("thread/resume", "turn/start", "turn/steer", "turn/interrupt",
                               "thread/unsubscribe"):
-                    if (method == "thread/resume" and (params.get("path") or params.get("history"))) or not claim(thread):
+                    # Desktop echoes the rollout path. Only accept a hint already
+                    # advertised on this socket, and route exclusively by ID.
+                    if (method == "thread/resume" and params.get("path") and
+                            isinstance(thread, str) and paths.get(thread) == params["path"]):
+                        del params["path"]
+                        raw = json.dumps(msg)
+                    alternate = params.get("path") is not None or params.get("history") is not None
+                    if (method == "thread/resume" and alternate) or not claim(thread):
                         await front.send(json.dumps(dict(id=key, error=dict(
                             code=-32000, message="Thread unavailable. Resume by ID after closing its other client."))))
                         continue
@@ -56,6 +64,11 @@ async def relay(front, back, owners):
             if "method" not in msg and "id" in msg:
                 method, thread = pending.pop(msg["id"], (None, None))
                 if "result" in msg:
+                    if method in ("thread/list", "thread/read"):
+                        rows = msg["result"]["data"] if method == "thread/list" else [msg["result"]["thread"]]
+                        for row in rows:
+                            if isinstance(row.get("path"), str):
+                                paths[row["id"]] = row["path"]
                     if method in ("thread/start", "thread/resume", "thread/fork"):
                         actual = msg["result"]["thread"]["id"]
                         if not claim(actual):

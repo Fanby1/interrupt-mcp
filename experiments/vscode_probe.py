@@ -57,14 +57,14 @@ async def background_turn(home, workspace, info, thread, pending, methods):
     publish(home / "channels", channel, "test", "one", {})
     async with asyncio.timeout(25):
         while not (state := await status()).get("action_required"):
-            assert state["status"] in ("waiting", "queued", "submitting", "tracking")
+            assert state["status"] in ("waiting", "queued", "submitting", "tracking"), (state["status"], state.get("last_error"))
             await asyncio.sleep(.25)
     turn = state["turn_id"]
     assert turn and state["action_required"] == "waiting_on_approval" and not marker.exists()
     print("Background turn is waiting for approval", flush=True)
     try:
         yield turn
-        if "terminal_started" in methods:
+        if methods & {"terminal_started", "gui_declined"}:
             async with asyncio.timeout(15):
                 while (await status())["status"] == "tracking":
                     await asyncio.sleep(.25)
@@ -74,15 +74,20 @@ async def background_turn(home, workspace, info, thread, pending, methods):
             current = await status()
             assert current["turn_id"] == turn
             if current["status"] == "tracking":
-                await client.request("turn/interrupt", threadId=thread, turnId=turn)
+                history = await client.request("thread/read", threadId=thread, includeTurns=True)
+                if any(t["id"] == turn and t["status"] == "inProgress" for t in history["thread"]["turns"]):
+                    await client.request("turn/interrupt", threadId=thread, turnId=turn)
             while (final := await status())["status"] == "tracking":
                 await asyncio.sleep(.25)
             history = await client.request("thread/read", threadId=thread, includeTurns=True)
             first, last = history["thread"]["turns"]
             assert first["status"] == "completed" and last["id"] == turn
-            assert last["status"] == "interrupted" and not marker.exists()
-            assert final["status"] == "turn_failed" and not final.get("action_required")
-            print("Verified interrupted test turn and absent marker", flush=True)
+            assert not marker.exists() and not final.get("action_required")
+            if "gui_declined" in methods:
+                assert last["status"] == "completed" and final["status"] == "completed"
+            else:
+                assert last["status"] == "interrupted" and final["status"] == "turn_failed"
+            print("Verified test turn", last["status"], "and absent marker", flush=True)
 
 
 def observe_responses(methods, thread, turn):
@@ -101,8 +106,11 @@ def observe_responses(methods, thread, turn):
             async def __aiter__(self):
                 async for raw in front:
                     msg = json.loads(raw)
-                    if terminal and "result" in msg and msg.get("id") in approvals:
-                        if msg["result"].get("decision") == "cancel":
+                    if "result" in msg and msg.get("id") in approvals:
+                        approvals.remove(msg["id"])
+                        if not terminal and msg["result"].get("permissions") == {}:
+                            methods.add("gui_declined")
+                        if terminal and msg["result"].get("decision") == "cancel":
                             methods.add("terminal_cancel")
                     if "method" in msg and "id" in msg:
                         pending[msg["id"]] = msg["method"]
@@ -115,7 +123,7 @@ def observe_responses(methods, thread, turn):
             async def send(self, raw):
                 await front.send(raw)
                 msg = json.loads(raw)
-                if turn and msg.get("method") == "item/commandExecution/requestApproval":
+                if turn and msg.get("method") in ("item/commandExecution/requestApproval", "item/permissions/requestApproval"):
                     params = msg["params"]
                     if params["threadId"] == thread and params["turnId"] == turn:
                         approvals.add(msg["id"])

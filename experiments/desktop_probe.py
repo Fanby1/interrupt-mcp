@@ -10,7 +10,7 @@ from vscode_probe import seeded_session, terminal_handoff
 from interrupt_v2.runner import save
 
 
-async def probe(root, require_resume, pending, handoff):
+def environment(root):
     home = root / "profile"
     home.mkdir(mode=0o700)
     runtime = root / "runtime"
@@ -36,6 +36,11 @@ exit 2
     env.update(HOME=str(root), CODEX_HOME=str(home / "codex"), CODEX_CLI_PATH=str(wrapper),
                XDG_RUNTIME_DIR=str(runtime))
     save(home / "services.json", {"codex": binary})
+    return home, binary, env
+
+
+async def probe(root, require_resume, pending, handoff):
+    home, binary, env = environment(root)
     methods = set()
     workspace = root / "empty"
     workspace.mkdir()

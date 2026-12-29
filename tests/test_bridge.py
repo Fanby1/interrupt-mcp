@@ -64,3 +64,48 @@ class ApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ws.messages[-1]["id"], 1)
         self.assertIn("error", ws.messages[-1])
         self.assertNotIn("result", ws.messages[-1])
+
+
+class ResumeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_resume_only_by_id_with_verified_hint(self):
+        from interrupt_v2.gateway import relay
+
+        class Socket:
+            def __init__(self):
+                self.inbox = asyncio.Queue()
+                self.outbox = asyncio.Queue()
+
+            async def __aiter__(self):
+                while (msg := await self.inbox.get()) is not None:
+                    yield json.dumps(msg)
+
+            async def send(self, raw):
+                await self.outbox.put(json.loads(raw))
+
+        front, back = Socket(), Socket()
+        owners = {}
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            group.create_task(relay(front, back, owners))
+            async def resume(**params):
+                await front.inbox.put(dict(id=2, method="thread/resume", params=params))
+
+            await resume(threadId="a", path="p")
+            self.assertIn("error", await front.outbox.get())
+            await front.inbox.put(dict(id=1, method="thread/read", params=dict(threadId="a")))
+            await back.outbox.get()
+            await back.inbox.put(dict(id=1, result=dict(thread=dict(id="a", path="p"))))
+            await front.outbox.get()
+            for params in [dict(threadId="b", path="p"), dict(path="p"),
+                           dict(threadId="a", path="q"), dict(threadId="a", history=[]),
+                           dict(threadId="a", path="p", history=[1])]:
+                await resume(**params)
+                self.assertIn("error", await front.outbox.get())
+            self.assertFalse(owners)
+            owners["a"] = object()
+            await resume(threadId="a", path="p")
+            self.assertIn("error", await front.outbox.get())
+            owners.clear()
+            await resume(threadId="a", path="p")
+            self.assertEqual((await back.outbox.get())["params"], dict(threadId="a"))
+            await front.inbox.put(None)
+        self.assertFalse(owners)
