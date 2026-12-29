@@ -5,6 +5,24 @@ import sqlite3
 
 
 @contextmanager
+def admit_work():
+    """Share a short Linux directory lease with other v1 launchers."""
+    import fcntl
+    import os
+    directory = Path.home() / ".local/state/interrupt-mcp"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Maintenance in progress, retry after cutover") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def registry():
     # Independent of INTERRUPT_STATE_DIR: one backend can serve several event roots.
     directory = Path.home() / ".local/state/interrupt-mcp"
@@ -20,6 +38,7 @@ def registry():
         yield db
 
 
+@admit_work()
 def remember(key):
     with registry() as db:
         db.execute("INSERT OR IGNORE INTO pending VALUES (?, ?, ?, ?, ?)", key)

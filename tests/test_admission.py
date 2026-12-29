@@ -48,3 +48,10 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "nonempty"):
             isolated_profile(root)
         self.assertFalse((profile / "interrupt-id.json").exists())
+
+    async def test_active_goal_blocks_idle_thread(self):
+        client = AsyncMock()
+        client.request.side_effect = [{"data": ["t"]}, {"thread": {"status": {"type": "idle"}}},
+                                      {"goal": {"status": "active"}}]
+        with self.assertRaisesRegex(ValueError, "active goal"):
+            await inspect_threads(client)

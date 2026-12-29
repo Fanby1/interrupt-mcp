@@ -20,6 +20,13 @@ from .runner import save
 from .gateway import gateway
 
 
+async def active_goal(client, thread_id, thread):
+    if thread.get("ephemeral"):
+        return False
+    goal = (await client.request("thread/goal/get", threadId=thread_id))["goal"]
+    return goal is not None and goal["status"] == "active"
+
+
 class ProtocolError(Exception):
     pass
 

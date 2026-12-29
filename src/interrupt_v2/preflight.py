@@ -1,7 +1,7 @@
 """Read-only inventory of the current Linux v1 installation. Never consume an event."""
 import asyncio
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 
-from .session import Client
+from .session import Client, active_goal
 
 
 def registry(path):
@@ -66,6 +66,8 @@ async def loaded(path):
                 counts["loaded"] += 1
                 if state not in ("idle", "notLoaded"):
                     counts["busy"] += 1
+                elif await active_goal(client, tid, result["thread"]):
+                    counts["active_goals"] += 1
             cursor = page.get("nextCursor")
             if not cursor:
                 return dict(counts)
@@ -74,7 +76,7 @@ async def loaded(path):
             seen.add(cursor)
 
 
-async def inspect():
+async def inspect(*, backend=None):
     if not sys.platform.startswith("linux"):
         return dict(state="not_applicable")
     blockers = []
@@ -82,7 +84,7 @@ async def inspect():
     for name, action in (
             ("subscriptions", lambda: asyncio.to_thread(registry, Path.home() / ".local/state/interrupt-mcp/subscriptions.sqlite3")),
             ("scopes", lambda: asyncio.to_thread(scopes)),
-            ("threads", lambda: loaded(Path(os.environ["XDG_RUNTIME_DIR"]) / "interrupt-mcp/app.sock"))):
+            ("threads", lambda: loaded(backend or Path(os.environ["XDG_RUNTIME_DIR"]) / "interrupt-mcp/app.sock"))):
         try:
             details[name] = await action()
         except Exception as error:
@@ -97,5 +99,54 @@ async def inspect():
         blockers.append("live_scopes")
     if details["threads"].get("busy"):
         blockers.append("busy_threads")
+    if details["threads"].get("active_goals"):
+        blockers.append("active_goals")
     # This snapshot can never authorize a stop. Recheck under the admission gate.
     return dict(state="blocked" if blockers else "snapshot_idle", blockers=blockers, **details)
+
+
+@contextmanager
+def freeze():
+    """Nonblocking rehearsal barrier. Never alter registrations or restart v1."""
+    import fcntl
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "interrupt-mcp"
+    state = Path.home() / ".local/state/interrupt-mcp"
+    update = Path.home() / ".local/lib/interrupt-mcp/update.lock"
+    gate = runtime / "app.sock.admission.lock"
+    backend = runtime / "app.sock.backend"
+    if not backend.is_socket():
+        raise RuntimeError("missing private backend")
+    with update.open("rb") as updater, gate.open("rb") as router:
+        fcntl.flock(updater, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(router, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            path = state / "subscriptions.sqlite3"
+            if path.is_symlink() or not path.is_file():
+                raise RuntimeError("missing registry")
+            # Also exclude writers still running the older subscription module.
+            with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=0)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    yield backend
+                finally:
+                    db.rollback()
+        finally:
+            os.close(fd)
+
+
+async def rehearse():
+    first = await inspect()
+    if first["state"] != "snapshot_idle":
+        return dict(first, freeze_attempted=False)
+    try:
+        with freeze() as backend:
+            async with asyncio.timeout(10):
+                report = await inspect(backend=backend)
+            if report["state"] == "snapshot_idle":
+                report["state"] = "rehearsed_idle"
+            return dict(report, freeze_attempted=True)
+    except Exception as exc:
+        return dict(state="blocked", freeze_attempted=True, blockers=["freeze_unavailable"],
+                    reason=type(exc).__name__)

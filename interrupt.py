@@ -102,6 +102,7 @@ def start_job(job):
     return launch_worker(argv)
 
 
+@subscriptions.admit_work()
 def launch_worker(argv, *, require_scope=False):
     channel = new_channel()
     env = dict(os.environ, INTERRUPT_CHANNEL=channel, INTERRUPT_EMITTER=str(SCRIPT),
@@ -121,6 +122,7 @@ def event_prompt(event, channel):
             + json.dumps(event, ensure_ascii=False))
 
 
+@subscriptions.admit_work()
 def arm(thread_id, channel, after, *, root=None, restoring=False, socket=None):
     root = ROOT.resolve() if root is None else Path(root)
     if after < 0:

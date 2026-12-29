@@ -107,6 +107,7 @@ async def check_threads(home):
 
 
 async def inspect_threads(client):
+    from .session import active_goal
     seen = set()
     params = {}
     while True:
@@ -116,6 +117,8 @@ async def inspect_threads(client):
                                            includeTurns=False))["thread"]
             if thread["status"]["type"] not in ("idle", "notLoaded"):
                 raise ValueError("active thread: " + thread_id)
+            if await active_goal(client, thread_id, thread):
+                raise ValueError("active goal: " + thread_id)
         cursor = page.get("nextCursor")
         if not cursor:
             return
