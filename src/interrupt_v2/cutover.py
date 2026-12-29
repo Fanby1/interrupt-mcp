@@ -4,11 +4,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tomllib
 
-from . import doctor, preflight, provider, session
+from . import doctor, preflight, provider, registration, session
 from .owner import owner
 from .rpc import call
 from .runner import save
@@ -101,36 +102,70 @@ async def candidate(home):
 async def assess(home, action):
     if not sys.platform.startswith("linux"):
         return dict(state="not_applicable", blockers=["linux_v1_only"])
-    plan = home / "cutover-plan.json"
+    if action not in ("prepare", "check", "rehearse"):
+        raise ValueError("unknown cutover action")
     with owner(home, "installer"):
-        if (home / "switch.json").exists():
-            return dict(state="blocked", blockers=["unfinished_switch"])
+        first = await snapshot(home, action)
+        if action != "rehearse":
+            return first
+        if first["blockers"]:
+            return dict(first, freeze_attempted=False)
         try:
-            legacy = await asyncio.to_thread(routes)
-        except (ValueError, OSError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
-            return dict(state="blocked", blockers=["legacy_routes_unverified"])
+            with preflight.freeze() as backend:
+                async with asyncio.timeout(30):
+                    result = await snapshot(home, action, backend=backend)
+                if not result["blockers"]:
+                    result["state"] = "rehearsed_idle"
+                return dict(result, freeze_attempted=True)
+        except (RuntimeError, OSError, ValueError, KeyError, sqlite3.Error) as exc:
+            return dict(state="blocked", blockers=["freeze_unavailable"],
+                        freeze_attempted=True, reason=type(exc).__name__)
+
+
+async def snapshot(home, action, *, backend=None):
+    plan = home / "cutover-plan.json"
+    if (home / "switch.json").exists():
+        return dict(state="blocked", blockers=["unfinished_switch"])
+    try:
+        legacy = await asyncio.to_thread(routes)
+    except (ValueError, OSError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
+        return dict(state="blocked", blockers=["legacy_routes_unverified"])
+    try:
+        async with asyncio.timeout(20):
+            target, clients = await candidate(home)
+    except Exception as exc:
+        return dict(state="blocked", blockers=["candidate_unverified"], reason=type(exc).__name__)
+    current = dict(version=1, legacy=legacy, target=target)
+    if plan.is_symlink():
+        return dict(state="blocked", blockers=["invalid_plan_path"])
+    if action == "prepare" and not plan.exists():
+        save(plan, current)
+    try:
+        saved = json.loads(plan.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return dict(state="blocked", blockers=["missing_or_invalid_plan"])
+    blockers = []
+    if saved != current:
+        blockers.append("plan_changed")
+    for client in legacy["clients"]:
+        if client != "terminal" or clients[client]["state"] != "verified_in_isolation":
+            blockers.append(client + "_unverified")
+    if action == "rehearse":
         try:
-            async with asyncio.timeout(20):
-                target, clients = await candidate(home)
-        except Exception as exc:
-            return dict(state="blocked", blockers=["candidate_unverified"], reason=type(exc).__name__)
-        snapshot = dict(version=1, legacy=legacy, target=target)
-        if plan.is_symlink():
-            return dict(state="blocked", blockers=["invalid_plan_path"])
-        if action == "prepare" and not plan.exists():
-            save(plan, snapshot)
-        try:
-            saved = json.loads(plan.read_text(encoding="utf8"))
-        except (OSError, ValueError):
-            return dict(state="blocked", blockers=["missing_or_invalid_plan"])
-        blockers = []
-        if saved != snapshot:
-            blockers.append("plan_changed")
-        for client in legacy["clients"]:
-            if client != "terminal" or clients[client]["state"] != "verified_in_isolation":
-                blockers.append(client + "_unverified")
-        inventory = await preflight.inspect(audit=True)
-        blockers.extend(inventory["blockers"])
-        return dict(state="blocked" if blockers else "snapshot_idle", blockers=blockers,
-                    routes=legacy["clients"], identity_source=target["provider"],
-                    plan_matches=snapshot == saved, inventory=inventory)
+            registration.plan(home, legacy["entries"]["mcp"], target["python"])
+            launcher = Path(legacy["entries"]["terminal"]["path"])
+            if not launcher.is_symlink() or not os.access(launcher, os.X_OK):
+                raise ValueError("unsupported terminal launcher")
+            from .offline import inspect_unit
+            for name, state in legacy["units"].items():
+                unit = await asyncio.to_thread(inspect_unit, Path(legacy["entries"][name]["path"]))
+                if (unit["active"] != (state["ActiveState"] == "active")
+                        or bool(unit["dest"]) != (state["UnitFileState"] == "enabled")):
+                    raise ValueError("unit changed")
+        except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
+            blockers.append("route_not_reversible")
+    inventory = await preflight.inspect(backend=backend, audit=backend is None)
+    blockers.extend(inventory["blockers"])
+    return dict(state="blocked" if blockers else "snapshot_idle", blockers=blockers,
+                routes=legacy["clients"], identity_source=target["provider"],
+                plan_matches=current == saved, inventory=inventory)

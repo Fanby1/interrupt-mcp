@@ -19,7 +19,7 @@ def main():
     inventory = commands.add_parser("preflight").add_mutually_exclusive_group()
     inventory.add_argument("--rehearse", action="store_true")
     inventory.add_argument("--receipts", action="store_true")
-    commands.add_parser("cutover").add_argument("action", choices=["prepare", "check"])
+    commands.add_parser("cutover").add_argument("action", choices=["prepare", "check", "rehearse"])
     commands.add_parser("bridge")
     commands.add_parser("provider").add_argument("--config", required=True)
     commands.add_parser("connect").add_argument("args", nargs=argparse.REMAINDER)

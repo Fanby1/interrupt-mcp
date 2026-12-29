@@ -82,3 +82,50 @@ class CutoverTests(unittest.IsolatedAsyncioTestCase):
         result = await cutover.assess(self.home, "prepare")
         self.assertIn("legacy_routes_unverified", result["blockers"])
         self.assertFalse(self.plan.exists())
+
+    async def test_rehearse_rechecks_inside_both_leases(self):
+        from contextlib import contextmanager
+        from interrupt_v2.owner import client_access
+        launcher = self.root / ".local/bin/interrupt-server"
+        original = self.root / "original"
+        launcher.rename(original)
+        original.chmod(0o700)
+        launcher.symlink_to(original)
+        self.target["python"] = sys.executable
+        registered = self.config.read_bytes()
+        await cutover.assess(self.home, "prepare")
+        backend = self.root / "private"
+        changed = False
+
+        @contextmanager
+        def freeze():
+            with self.assertRaises(RuntimeError), client_access(self.home):
+                self.fail()
+            if changed:
+                self.target["backend"] = "different"
+            yield backend
+
+        with patch.object(cutover.preflight, "freeze", freeze):
+            result = await cutover.assess(self.home, "rehearse")
+            self.assertEqual(result["state"], "rehearsed_idle")
+            self.assertTrue(result["freeze_attempted"])
+            self.inventory.assert_awaited_with(backend=backend, audit=False)
+            self.inventory.side_effect = [{"blockers": []}, {"blockers": ["pending"]}]
+            self.assertEqual((await cutover.assess(self.home, "rehearse"))["blockers"], ["pending"])
+            self.inventory.side_effect = None
+            changed = True
+            result = await cutover.assess(self.home, "rehearse")
+            self.assertEqual(result["blockers"], ["plan_changed"])
+            self.assertTrue(result["freeze_attempted"])
+        self.assertEqual(registered, self.config.read_bytes())
+        self.assertTrue(launcher.is_symlink())
+        self.assertFalse((self.home / "offline.json").exists())
+
+    async def test_rehearse_skips_freeze_on_nonreversible_route(self):
+        self.target["python"] = sys.executable
+        await cutover.assess(self.home, "prepare")
+        with patch.object(cutover.preflight, "freeze") as freeze:
+            result = await cutover.assess(self.home, "rehearse")
+        self.assertIn("route_not_reversible", result["blockers"])
+        self.assertFalse(result["freeze_attempted"])
+        freeze.assert_not_called()

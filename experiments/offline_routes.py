@@ -11,7 +11,7 @@ import sys
 import tempfile
 import uuid
 
-from interrupt_v2 import events, lifecycle, offline, preflight
+from interrupt_v2 import events, lifecycle, offline, preflight, provider
 from interrupt_v2.owner import client_access
 from interrupt_v2.native import Native
 from interrupt_v2.rpc import call
@@ -82,6 +82,22 @@ async def activation(root, phase):
     journal = json.loads((home / "offline.json").read_text())
     assert journal["phase"] == "committed"
     offline.verify_new_routes(journal)
+    assert "fixture-only" not in (home / "offline.json").read_text()
+    if phase == "committed":
+        source = root / "test-provider.toml"
+        original = source.read_bytes()
+        try:
+            source.write_bytes(original.replace(b"fixture-only", b"changed"))
+            try:
+                await offline.recover(home, locks(root))
+            except RuntimeError as exc:
+                assert "provider" in str(exc)
+            else:
+                raise AssertionError("opened with changed credentials")
+            assert (home / "offline.json").exists()
+            print("PASS: provider drift blocked committed activation", flush=True)
+        finally:
+            source.write_bytes(original)
     assert (await call(home, "delivery", "health"))["gate"] == ("open" if phase == "opened" else "paused")
     config = root / ".codex/config.toml"
     marker, release = root / "starts", root / "finish"
@@ -217,6 +233,11 @@ async def drill(root):
             queued = locks(root)[0].with_name("codex-next")
             queued.symlink_to(Path(os.environ["LAB_CODEX"]).resolve(strict=True))
         snapshot = [offline.inspect_unit(u) for u in units]
+        home.mkdir(mode=0o700)
+        source = root / "test-provider.toml"
+        source.write_text('model_provider="fixture"\nmodel="gpt-5.4"\n[model_providers.fixture]\n'
+                          'base_url="https://fixture.invalid/v1"\nexperimental_bearer_token="fixture-only"\n')
+        provider.configure(home, source)
         await lifecycle.install(home, os.environ["LAB_CODEX"], paused=True)
         try:
             blocked = subprocess.run([sys.executable, __file__, str(root), "pending"], timeout=30)

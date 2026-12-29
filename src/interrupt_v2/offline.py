@@ -9,7 +9,7 @@ import shlex
 import subprocess
 import uuid
 
-from . import registration, preflight
+from . import preflight, provider, registration, session
 from .cutover import describe
 from .owner import owner
 from .rpc import call
@@ -100,11 +100,21 @@ async def barrier(home, *, committed=False):
         raise ValueError("candidate unavailable")
     if not committed and (health["gate"] != "paused" or not health["idle"]):
         raise ValueError("candidate not paused and idle")
-    session = await call(home, "session", "health")
-    if (session["state"] != "ready" or session["python"] != health["python"]
-            or session["implementation"] != health["implementation"]):
+    backend = await call(home, "session", "health")
+    if (backend["state"] != "ready" or backend["python"] != health["python"]
+            or backend["implementation"] != health["implementation"]):
         raise ValueError("candidate not ready")
-    return {key: session[key] for key in ("backend", "python", "implementation", "codex_sha256")}
+    info = await call(home, "session", "connect")
+    if info["backend"] != backend["backend"]:
+        raise ValueError("backend changed")
+    async with asyncio.timeout(10), session.connection(info) as client:
+        account = await provider.identity(client, info)
+        if not committed:
+            loaded = await client.request("thread/loaded/list")
+            if loaded["data"] or loaded.get("nextCursor"):
+                raise ValueError("disconnect candidate threads before changing routes")
+    identity = {key: backend[key] for key in ("backend", "python", "implementation", "codex_sha256")}
+    return dict(identity, account=account)
 
 
 def prepare(home, legacy, launcher, units, identity):
@@ -223,9 +233,9 @@ async def recover_locked(home, tx, checkpoint):
         os.replace(home / "offline.json", home / "active-route.json")
         sync(home)
     elif tx["phase"] in ("preparing", "returning"):
-        if tx["phase"] == "returning":
-            await verify_review(home, tx["reviewed"])
-        if await barrier(home) != tx["identity"]:
+        identity = (await verify_review(home, tx["reviewed"])
+                    if tx["phase"] == "returning" else await barrier(home))
+        if identity != tx["identity"]:
             raise ValueError("candidate changed")
         restore(home, tx, checkpoint)
     else:
@@ -259,15 +269,10 @@ def effects(home):
 
 
 async def verify_review(home, reviewed):
-    from .session import connection
-    await barrier(home)
-    info = await call(home, "session", "connect")
-    async with asyncio.timeout(10), connection(info) as client:
-        loaded = await client.request("thread/loaded/list")
-        if loaded["data"] or loaded.get("nextCursor"):
-            raise ValueError("disconnect candidate threads before return")
+    identity = await barrier(home)
     if await asyncio.to_thread(effects, home) != reviewed:
         raise ValueError("review candidate work before return")
+    return identity
 
 
 async def return_to_legacy(home, locks, reviewed, checkpoint=lambda phase: None):
@@ -280,8 +285,7 @@ async def return_to_legacy(home, locks, reviewed, checkpoint=lambda phase: None)
         if inventory.get("pending") or inventory.get("receipts"):
             raise ValueError("legacy work outstanding")
         verify_new_routes(tx)
-        await verify_review(home, reviewed)
-        if await barrier(home) != tx["identity"]:
+        if await verify_review(home, reviewed) != tx["identity"]:
             raise ValueError("candidate changed")
         returning = dict(tx, phase="returning", reviewed=reviewed)
         save(home / "offline.json", returning)
