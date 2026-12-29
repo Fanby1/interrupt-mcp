@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "interrupt-mcp"
 version = "2.0.0a1"
 requires-python = ">=3.11"
-dependencies = ["mcp==1.30.0", "watchdog==6.0.0", "platformdirs>=4,<5", "psutil>=6,<8"]
+dependencies = ["mcp==1.30.0", "watchdog==6.0.0", "platformdirs>=4,<5", "psutil>=6,<8", "websockets==15.0.1"]
 
 [project.scripts]
 interrupt = "interrupt_v2.cli:main"

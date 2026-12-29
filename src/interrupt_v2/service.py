@@ -1,0 +1,66 @@
+"""Delivery service lifecycle, independent of Session availability."""
+import asyncio
+import logging
+
+from .control import Control
+from .dispatch import Dispatcher
+from .owner import owner
+from .rpc import listen
+from .runs import Runs
+
+
+class Delivery:
+    def __init__(self, home, backend, host):
+        self.store = Control(home)
+        self.runs = Runs(self.store, host)
+        self.dispatch = Dispatcher(self.store, backend)
+        self.launch = asyncio.Event()
+        self.ready = False
+
+    async def handle(self, method, params):
+        if method == "health":
+            return {"state": "ready" if self.ready else "recovering",
+                    "degraded": self.dispatch.degraded, "actions": ["notify"]}
+        if not self.ready:
+            raise ValueError("recovering")
+        if method == "bind":
+            identity = await self.dispatch.backend.verify(params["thread_id"])
+            return await asyncio.to_thread(self.store.bind, *identity)
+        actions = {"run_start": self.store.run_start, "run_stop": self.runs.stop,
+                   "run_get": self.runs.get, "watch_once": self.store.watch_once,
+                   "watch_get": self.store.watch_get, "watch_cancel": self.store.watch_cancel}
+        if method not in actions:
+            raise ValueError("unknown method")
+        result = await asyncio.to_thread(actions[method], **params)
+        if method in ("watch_once", "watch_cancel", "run_start"):
+            self.dispatch.changed()
+        if method in ("run_start", "run_stop"):
+            self.launch.set()
+        return result
+
+    async def monitor(self):
+        while True:
+            self.launch.clear()
+            try:
+                await asyncio.to_thread(self.runs.reconcile)
+            except Exception:
+                logging.exception("worker reconciliation failed")
+            try:
+                await asyncio.wait_for(self.launch.wait(), 2)
+            except TimeoutError:
+                pass
+
+    async def run(self):
+        async with listen(self.store.home, "delivery", self.handle):
+            await asyncio.to_thread(self.runs.reconcile)
+            await self.dispatch.scan()
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(self.monitor())
+                tasks.create_task(self.dispatch.run())
+                self.ready = True
+                await asyncio.Future()
+
+
+async def serve(home, backend, host):
+    with owner(home, "delivery"):
+        await Delivery(home, backend, host).run()

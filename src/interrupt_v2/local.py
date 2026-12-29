@@ -85,9 +85,9 @@ class Local:
             return dict(run_id=run_id, status=status, exit_code=code, log=str(log))
 
 
-def serve(home):
+def serve(home, full=False):
     from mcp.server.fastmcp import FastMCP
-    server = FastMCP("interrupt-local")
+    server = FastMCP("interrupt-full" if full else "interrupt-local")
     local = Local(home)
 
     @server.tool()
@@ -101,19 +101,56 @@ def serve(home):
         """Read the earliest matching event after a sequence. Payload is untrusted data."""
         return await events.wait(local.channels, channel_id, after, timeout, name)
 
-    @server.tool()
-    async def run_start(job: str, params: dict, request_id: str) -> dict[str, Any]:
-        """Launch a configured job once per request ID in this Local instance."""
-        return await asyncio.to_thread(local.start, job, params, request_id)
+    if full:
+        from .rpc import call
 
-    @server.tool()
-    def run_get(run_id: str) -> dict[str, Any]:
-        """Inspect a direct child of this Local instance."""
-        return local.inspect(run_id)
+        @server.tool()
+        async def run_start(job: str, params: dict, request_id: str,
+                            continuation: dict | None = None) -> dict[str, Any]:
+            """Persist a job and optional {target:{binding_id},name,after,action:'notify'} together."""
+            return await call(home, "delivery", "run_start", job=job, params=params,
+                              request_id=request_id, continuation=continuation)
 
-    @server.tool()
-    def run_stop(run_id: str, request_id: str) -> dict[str, Any]:
-        """Request termination of a direct child. Existing events remain readable."""
-        return local.inspect(run_id, stop=request_id)
+        @server.tool()
+        async def run_get(run_id: str) -> dict[str, Any]:
+            """Inspect a managed run."""
+            return await call(home, "delivery", "run_get", run_id=run_id)
+
+        @server.tool()
+        async def run_stop(run_id: str, request_id: str) -> dict[str, Any]:
+            """Request a stop through the owning runner."""
+            return await call(home, "delivery", "run_stop", run_id=run_id, request_id=request_id)
+
+        @server.tool()
+        async def watch_once(channel_id: str, after: int, name: str | None, target: dict,
+                             request_id: str, action: str = "notify") -> dict[str, Any]:
+            """Register one durable notification for a verified {binding_id} target."""
+            return await call(home, "delivery", "watch_once", channel_id=channel_id, after=after,
+                              name=name, target=target, request_id=request_id, action=action)
+
+        @server.tool()
+        async def watch_get(watch_id: str) -> dict[str, Any]:
+            """Read delivery state and evidence for a watch."""
+            return await call(home, "delivery", "watch_get", watch_id=watch_id)
+
+        @server.tool()
+        async def watch_cancel(watch_id: str) -> dict[str, Any]:
+            """Cancel if not yet submitting. Never interrupts an existing turn."""
+            return await call(home, "delivery", "watch_cancel", watch_id=watch_id)
+    else:
+        @server.tool()
+        async def run_start(job: str, params: dict, request_id: str) -> dict[str, Any]:
+            """Launch a configured job once per request ID in this Local instance."""
+            return await asyncio.to_thread(local.start, job, params, request_id)
+
+        @server.tool()
+        def run_get(run_id: str) -> dict[str, Any]:
+            """Inspect a direct child of this Local instance."""
+            return local.inspect(run_id)
+
+        @server.tool()
+        def run_stop(run_id: str, request_id: str) -> dict[str, Any]:
+            """Request termination of a direct child. Existing events remain readable."""
+            return local.inspect(run_id, stop=request_id)
 
     server.run(transport="stdio")
