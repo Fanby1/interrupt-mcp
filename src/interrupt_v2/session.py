@@ -57,6 +57,7 @@ async def connection(info):
 
 
 async def serve(home, binary):
+    home = home.resolve()
     with owner(home, "session"):
         profile = home / "codex"
         profile.mkdir(mode=0o700, exist_ok=True)
