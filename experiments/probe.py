@@ -143,7 +143,11 @@ def codex(root):
             assert thread in rpc(second, "thread/loaded/list", {})["data"]
         return {"shared_loaded_thread": True, "goal_fields": fields}
     finally:
-        proc.kill()
+        # A Windows helper can inherit the server cwd and keep the profile locked.
+        if os.name == "nt" and proc.poll() is None:
+            sp.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"], timeout=15, check=True)
+        else:
+            proc.kill()
         proc.wait(timeout=10)
 
 

@@ -199,3 +199,39 @@ asyncio.run(Dispatcher(Control(root),Backend()).tick())
         runs.reconcile()
         self.assertEqual(host.calls, 1)
         self.assertIn(runs.get(run["run_id"])["status"], ("launch_unknown", "launching"))
+
+    async def test_lost_response_rechecks_only(self):
+        watch = self.watch("1")
+        self.emit("a")
+        await self.dispatch.scan()
+        original = self.backend.submit
+
+        async def lose(item, expected):
+            await original(item, expected)
+            raise ConnectionResetError
+
+        self.backend.submit = lose
+        await self.dispatch.tick()
+        self.assertEqual(self.status(watch), "reconciling")
+        with self.store.transaction() as db:
+            db.execute("UPDATE deliveries SET due=0")
+        await Dispatcher(Control(self.home), self.backend).tick()
+        self.assertEqual(self.status(watch), "completed")
+        self.assertEqual(len(self.backend.inputs), 1)
+
+    async def test_failed_turn_is_not_repeated(self):
+        self.backend.state = "running"
+        watch = self.watch("1")
+        self.emit("a")
+        await self.dispatch.scan()
+        await self.dispatch.tick()
+        self.assertEqual(self.status(watch), "tracking")
+        with self.store.transaction() as db:
+            db.execute("UPDATE deliveries SET due=0")
+        self.backend.state = "failed"
+        await self.dispatch.tick()
+        other = self.watch("2")
+        await self.dispatch.scan()
+        await self.dispatch.tick()
+        self.assertEqual(self.status(other), "turn_failed")
+        self.assertEqual(len(self.backend.inputs), 1)
