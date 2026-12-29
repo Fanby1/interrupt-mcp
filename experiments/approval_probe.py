@@ -10,15 +10,16 @@ from client_probe import bridge
 from provider_probe import pair
 
 
-async def respond(reader, writer, *, permission_dir=None):
+async def respond(reader, writer, *, permission_dir=None, ide_command=False):
     try:
         header = await reader.readuntil(b"\r\n\r\n")
         size = next(int(line.split(b":")[1]) for line in header.lower().splitlines()
                     if line.startswith(b"content-length:"))
         body = json.loads(await reader.readexactly(size))
         done = any(item.get("type") == "function_call_output" for item in body["input"])
-        done = done or (not permission_dir and not body.get("tools")) or "warmup" in json.dumps(body["input"][-1])
+        done = done or (not permission_dir and not ide_command and not body.get("tools")) or "warmup" in json.dumps(body["input"][-1])
         unified = any(t.get("name") == "exec_command" for t in body.get("tools", []))
+        unified = unified or ide_command
         command = {"cmd" if unified else "command": "echo test > approval-marker"}
         item = dict(type="function_call", name="exec_command" if unified else "shell_command", id="fc_1", call_id="call_1",
                     arguments=json.dumps(dict(**command,

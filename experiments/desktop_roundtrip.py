@@ -1,4 +1,4 @@
-"""Real Linux Desktop in a fresh virtual display, isolated profile and local model."""
+"""Real Linux Desktop or VS Code in a fresh virtual display, isolated profile and local model."""
 import asyncio
 from contextlib import asynccontextmanager, chdir
 from functools import partial
@@ -14,6 +14,20 @@ from desktop_probe import environment
 from provider_probe import pair, session
 from vscode_probe import background_turn, observe_responses
 from approval_probe import respond
+
+
+@asynccontextmanager
+async def vscode(root, env, thread=None):
+    proc = await asyncio.create_subprocess_exec(
+        "/usr/share/code/code", "--disable-gpu", "--disable-workspace-trust",
+        "--user-data-dir", str(root / "data"), "--extensions-dir", str(root / "extensions"),
+        str(root / "empty"), cwd=root / "empty", env=env, start_new_session=True)
+    try:
+        yield proc
+    finally:
+        if proc.returncode is None:
+            proc.terminate()
+            await asyncio.wait_for(proc.wait(), 10)
 
 
 @asynccontextmanager
@@ -47,18 +61,24 @@ async def first_turn(info, proc):
                 turns = thread["turns"]
                 if not turns or turns[-1]["status"] != "completed":
                     continue
-                if "warmup desktop" in json.dumps(turns[-1]["items"]):
+                if "warmup gui" in json.dumps(turns[-1]["items"]):
                     assert len(turns) == 1 and "Finished" in json.dumps(turns[0]["items"])
                     return thread
             await asyncio.sleep(.5)
-        raise RuntimeError("Desktop exited")
+        raise RuntimeError("GUI exited")
 
 
-async def exercise(root):
-    home, binary, env = environment(root)
+async def exercise(root, *, ide=False):
+    if ide:
+        from vscode_probe import environment as setup
+        home, binary, env = setup(root, Path(os.environ["LAB_EXTENSION"]))
+        launch = vscode
+    else:
+        home, binary, env = environment(root)
+        launch = desktop
     test_dir = root / "deny-test"
     test_dir.mkdir()
-    fixture = partial(respond, permission_dir=test_dir)
+    fixture = partial(respond, ide_command=True) if ide else partial(respond, permission_dir=test_dir)
     async with await asyncio.start_server(fixture, "127.0.0.1", 0) as server:
         url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
         args = ["-c", 'model_provider="fixture"', "-c", 'model="gpt-5.4"', "-c",
@@ -66,10 +86,10 @@ async def exercise(root):
         profile = dict(id="fixture", url=url, generation="test")
         with patch("interrupt_v2.provider.prepare", return_value=(args, {}, profile)):
             async with pair(home, binary) as info:
-                async with desktop(root, env) as proc:
+                async with launch(root, env) as proc:
                     first = await first_turn(info, proc)
                     assert first["modelProvider"] == "fixture"
-                    print("Desktop created thread and completed warmup", flush=True)
+                    print("GUI created thread and completed warmup", flush=True)
                     await asyncio.sleep(1)
                 tid = first["id"]
                 work = Path(first["cwd"]).resolve()
@@ -77,7 +97,7 @@ async def exercise(root):
                 methods = set()
                 async with background_turn(home, work, info, tid, True, methods) as turn:
                     with observe_responses(methods, tid, turn):
-                        async with desktop(root, env, tid) as proc:
+                        async with launch(root, env, tid) as proc:
                             try:
                                 async with asyncio.timeout(150):
                                     while proc.returncode is None:
@@ -95,10 +115,10 @@ async def exercise(root):
                             assert initial["id"] == first["turns"][0]["id"]
                             assert last["id"] == turn and last["status"] == "completed"
                             assert not any(test_dir.iterdir())
-                print("PASS: Desktop rejoined and declined permission", flush=True)
+                print("PASS: GUI rejoined and declined permission", flush=True)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=Path.home()) as folder, chdir(folder):
         with patch.dict(os.environ, HOME=folder):
-            asyncio.run(exercise(Path(folder)))
+            asyncio.run(exercise(Path(folder), ide="--vscode" in sys.argv))

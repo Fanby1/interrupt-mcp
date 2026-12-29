@@ -219,10 +219,16 @@ Linux 本机使用 300ab0b 独立安装，单次运行 P50 为 2.51 毫秒，P95
 
 Desktop 26.1117.41037 和自带 Codex 0.171.0-alpha.13 在独立虚拟显示器上通过。此前仅用深链打开新配置时停在首次设置。完成引导后，发现客户端恢复线程会同时提交 ID 和历史文件路径。网关仅接受本连接从 thread/read 或 thread/list 获得的同一 ID 对应路径，移除路径后按 ID 仲裁。直接按路径恢复、路径不符、附带历史和其他客户端已占用均拒绝。
 
-在装有候选包的独立 Python 环境、可交互的隔离 X11 显示器上运行 `python experiments/desktop_roundtrip.py`。在 100 秒内完成引导，在 Codex 中发送 `warmup desktop`。测试关闭首个客户端并发布一次事件，等待后台回合进入 waiting_on_approval，再自动打开原线程。150 秒内在 deny-test 写权限提示上选择拒绝。脚本核对同一审批请求的权限响应为空、原首轮 ID 不变、仅新增一个匹配投递的回合、目录为空且投递完成。拒绝后回环模型正常结束。超时清理不能作为拒绝证据。
+在装有候选包的独立 Python 环境、可交互的隔离 X11 显示器上运行 `python experiments/desktop_roundtrip.py`。在 100 秒内完成引导，在 Codex 中发送 `warmup gui`。测试关闭首个客户端并发布一次事件，等待后台回合进入 waiting_on_approval，再自动打开原线程。150 秒内在 deny-test 写权限提示上选择拒绝。脚本核对同一审批请求的权限响应为空、原首轮 ID 不变、仅新增一个匹配投递的回合、目录为空且投递完成。拒绝后回环模型正常结束。超时清理不能作为拒绝证据。
 
 该实验使用临时 HOME、回环模型和实验启动器。未覆盖 Desktop 专属 IPC、正式启动器切换与回退、其他操作系统或真实第三方服务的图形客户端审批。保留正式切换限制。
 
 ### 安装包内的 Desktop 启动器
 
 将实验脚本内的临时 shell 适配器移除后，使用独立环境安装的 interrupt-desktop-codex 和 CLI 的 desktop 子命令重复上述实验，通过。另以 `xvfb-run -a python experiments/desktop_probe.py --terminal-handoff` 验证 Desktop 仅列出线程时，终端能接回、独占审批并取消，回合为 interrupted。两项实验均使用临时服务和配置，未替换系统默认入口。
+
+### Linux VS Code 扩展原线程接回
+
+使用 VS Code 扩展 openai.chatgpt 26.1120.50957 和 Codex 0.180.0-alpha.5.1 实测通过。指定 LAB_CODEX 和 LAB_EXTENSION 为原生可执行文件与已安装扩展目录的绝对路径，在独立显示器运行 `python experiments/desktop_roundtrip.py --vscode`。使用 /usr/share/code/code、独立用户数据目录、复制的扩展和空工作区。首次在 Codex 侧栏发送 `warmup gui`，应用退出后由 Delivery 投递。重启后在侧栏选择唯一的线程（可能显示 New chat），核对 Worker event 和临时标记命令，点击 Deny。
+
+扩展新建线程使用的模型配置不支持 request_permissions，测试改用 exec_command 请求审批。确认 thread/resume 返回原 ID、同一回合的审批收到 decline、原生后端报告用户拒绝、approval-marker 未创建、历史只有原首轮和唯一后台回合、投递完成。该实验只使用本地回环响应，不接管用户现有扩展配置，未覆盖 Windows、macOS 或默认入口切换。

@@ -100,15 +100,18 @@ def observe_responses(methods, thread, turn):
                 methods.add("ambiguous_connection")
             methods.add("terminal_connected")
         pending = {}
-        approvals = set()
+        approvals = {}
 
         class Trace:
             async def __aiter__(self):
                 async for raw in front:
                     msg = json.loads(raw)
                     if "result" in msg and msg.get("id") in approvals:
-                        approvals.remove(msg["id"])
-                        if not terminal and msg["result"].get("permissions") == {}:
+                        kind = approvals.pop(msg["id"])
+                        if not terminal and (
+                            (kind == "item/permissions/requestApproval" and msg["result"].get("permissions") == {})
+                            or (kind == "item/commandExecution/requestApproval" and msg["result"].get("decision") == "decline")
+                        ):
                             methods.add("gui_declined")
                         if terminal and msg["result"].get("decision") == "cancel":
                             methods.add("terminal_cancel")
@@ -126,7 +129,7 @@ def observe_responses(methods, thread, turn):
                 if turn and msg.get("method") in ("item/commandExecution/requestApproval", "item/permissions/requestApproval"):
                     params = msg["params"]
                     if params["threadId"] == thread and params["turnId"] == turn:
-                        approvals.add(msg["id"])
+                        approvals[msg["id"]] = msg["method"]
                         methods.add("terminal_approval_forwarded" if terminal else "background_approval_forwarded")
                 if "result" in msg and msg.get("id") in pending:
                     method = pending.pop(msg["id"])
@@ -165,7 +168,7 @@ async def terminal_handoff(home, thread, methods, proc):
     assert {"terminal_interrupt", "terminal_cancel"} & methods, sorted(methods)
 
 
-async def probe(root, extension, pending, handoff):
+def environment(root, extension):
     home = root / "profile"
     home.mkdir(mode=0o700)
     data = root / "data"
@@ -205,8 +208,16 @@ exports.run = async () => {
     env = {key: os.environ[key] for key in ("PATH", "DISPLAY", "XAUTHORITY", "LANG", "USER")
            if key in os.environ}
     env.update(HOME=str(root), CODEX_HOME=str(home / "codex"), INTERRUPT_V2_HOME=str(home))
+    return home, os.environ["LAB_CODEX"], env
+
+
+async def probe(root, extension, pending, handoff):
+    home, binary, env = environment(root, extension)
+    workspace = root / "empty"
+    data, extensions, driver = root / "data", root / "extensions", root / "driver"
+    test = driver / "test.js"
     methods = set()
-    async with seeded_session(home, os.environ["LAB_CODEX"], workspace, methods, pending=pending) as thread:
+    async with seeded_session(home, binary, workspace, methods, pending=pending) as thread:
         proc = await asyncio.create_subprocess_exec(
             "code", "--wait", "--disable-gpu", "--disable-workspace-trust",
             "--user-data-dir", str(data), "--extensions-dir", str(extensions),
