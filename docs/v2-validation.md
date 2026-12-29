@@ -236,3 +236,13 @@ Desktop 26.1117.41037 和自带 Codex 0.171.0-alpha.13 在独立虚拟显示器�
 ### 图形客户端记录与运行服务核对
 
 Linux 分别以 Desktop 内置 Codex、VS Code 模式的独立 Codex 执行 --record-home 实验。每次完成拒绝审批及回合核对后，在对应目录以 --paused 注册独立 systemd 用户服务。两次 doctor 均仅将对应客户端标为 verified_in_isolation，另外两项为 untested。随后分别 disable full --pause 并移除临时服务。另一次 Desktop 在最终核对前退出，记录保留 pending。单元测试覆盖扩展内容变化、重测中途更新、运行模式不明和已验证客户端仍不能自动切换默认入口。
+
+### Linux 终端与 Desktop 共用同一候选配置
+
+以 Desktop 自带 Codex 重跑 unattended_probe.py --tui，在同一候选目录保存终端与 Desktop 两条独立记录。注册暂停的服务后 doctor 同时识别两者，VS Code 仍为 untested。使用现有第三方模型配置只读核对提供商身份，cutover prepare 和 check 返回 plan_matches=true。仍有旧工作和 desktop_route_unsupported，未执行 apply。临时服务已停用。这些结果没有覆盖两个客户端同时写入、真实第三方模型的图形审批或用户默认入口。
+
+### Linux Desktop 启动文件回退实验
+
+在有对应旧入口的 Linux 设备上执行 `python experiments/desktop_routes.py`，依赖 desktop-file-validate 和 gio。实验只读取 ~/.local/share/applications/chatgpt.desktop，复制到临时目录再替换唯一的已知 Exec 行，保留 %U。通过 GIO 启动参数记录器，验证线程深链与带转义字符和查询串的 HTTPS 链接分别作为两个参数到达。链接未打开，未发起网络请求。重复应用和重复回退均通过，原文件内容和权限恢复，模拟外部编辑时拒绝覆盖。实验未启动真实应用，尚未纳入离线切换事务。
+
+[客户端验收记录三平台回归](https://github.com/Fanby1/interrupt-mcp/actions/runs/52521880289) 在 Ubuntu、macOS、Windows 各运行 79 项单元测试，并通过各平台隔离实验。Linux 图形界面及 GIO 实验单独在本机执行。
