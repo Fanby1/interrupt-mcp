@@ -49,4 +49,5 @@ jobs:
           os.environ["LAB_PREVIOUS"] = str(previous.resolve())
           subprocess.run([sys.executable, "experiments/probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/session_probe.py"], check=True)
+          subprocess.run([sys.executable, "experiments/approval_probe.py"], check=True)
           subprocess.run([sys.executable, "experiments/install_pair.py"], check=True)

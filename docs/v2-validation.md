@@ -81,3 +81,7 @@ SQLite 页面上限触发真实 SQLITE_FULL，写锁超时测试检查提交前�
 在独立 Python 环境额外安装 pexpect，运行 `python experiments/tui_probe.py --codex CODEX --config CONFIG` 可检查隔离工作目录中的真实终端线程。仅在明确要调用模型时追加 `--live`，会向选定提供商发送两个回合，可能计费。不要把个人配置上传到 CI。
 
 Linux 本机 Codex 0.180.0-alpha.5.1 与第三方 Responses 提供商已通过。终端创建线程，完成首轮后退出，后台一次性订阅收到随机回执并投递，重新启动终端接回同一线程。屏幕出现回执，历史恰有两轮，末轮 ID 与投递记录一致，模型回复包含回执。此实验未覆盖真实审批、IDE、Desktop 或其他系统的交互式终端。
+
+## 交互审批归属
+
+Linux 原生 App Server 在两个连接同时接回同一线程时会向两边发送审批。新版增加交互网关。手动设置 LAB_CODEX 指向原生可执行文件后运行 `python experiments/approval_probe.py`。使用本地 Responses 固定应答与真实 App Server，两个独立协议客户端分别走 bridge 和 IDE 启动器。检查并发接回被拒、只有原连接收到匹配线程与回合的命令审批、拒绝后未生成标记文件、原连接退出后另一端可以接回。该实验不代表真实图形客户端已经验证。

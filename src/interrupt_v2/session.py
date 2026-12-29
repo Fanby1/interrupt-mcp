@@ -17,6 +17,7 @@ from . import provider
 from .owner import owner
 from .rpc import call, listen
 from .runner import save
+from .gateway import gateway
 
 
 class ProtocolError(Exception):
@@ -142,20 +143,20 @@ async def serve(home, binary):
                         raise
 
             async def handle(method, params):
-                if method in ("connect", "maintenance_inspect"):
-                    if method == "connect" and info["provider"]:
+                if method in ("connect", "interactive", "maintenance_inspect"):
+                    if method != "maintenance_inspect" and info["provider"]:
                         try:
                             _, _, active = await asyncio.to_thread(provider.prepare, home)
                         except (OSError, KeyError, ValueError) as exc:
                             raise ValueError("provider configuration unavailable or changed") from exc
                         if active != info["provider"]:
                             raise ValueError("provider profile changed")
-                    return info
+                    return interactive if method == "interactive" else info
                 if method == "health":
                     return dict(state="ready", backend=info["backend"], pid=proc.pid, python=sys.executable)
                 raise ValueError("unknown method")
 
-            async with listen(home, "session", handle):
+            async with gateway(info) as interactive, listen(home, "session", handle):
                 await proc.wait()
                 raise RuntimeError("App Server exited")
         finally:

@@ -21,7 +21,7 @@ def launch(home, args):
 
 def _launch(home, args):
     """Run the native TUI without putting its bearer token on the command line."""
-    info = asyncio.run(call(home, "session", "connect"))
+    info = asyncio.run(call(home, "session", "interactive"))
     state = json.loads((home / "services.json").read_text(encoding="utf8"))
     if args:
         from uuid import UUID
@@ -57,7 +57,7 @@ async def bridge(home):
 
 
 async def _bridge(home):
-    info = await call(home, "session", "connect")
+    info = await call(home, "session", "interactive")
     async with connect(info["url"], proxy=None, max_size=LIMIT, close_timeout=2,
                        additional_headers={"Authorization": "Bearer " + info["token"]}) as ws:
         queue = asyncio.Queue(maxsize=8)
