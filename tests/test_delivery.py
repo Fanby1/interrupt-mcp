@@ -1,0 +1,163 @@
+import asyncio
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from interrupt_v2 import events
+from interrupt_v2.control import Control
+from interrupt_v2.dispatch import Dispatcher, Receipt, WrongTarget
+from interrupt_v2.emitter import publish
+
+
+class Backend:
+    def __init__(self):
+        self.inputs = []
+        self.active = None
+        self.state = "completed"
+        self.blocked = False
+
+    async def prepare(self, item):
+        if self.blocked:
+            raise WrongTarget
+        return ("steer", self.active) if self.active else ("start", None)
+
+    async def submit(self, item, expected):
+        self.inputs.append(json.loads(item["prompt"].split("\n", 1)[1]))
+        return Receipt(expected or "turn", self.state)
+
+    async def lookup(self, item):
+        if any(i["delivery_id"] == item["delivery_id"] for i in self.inputs):
+            return Receipt(item["expected_turn"] or "turn", self.state)
+
+
+class DeliveryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = Control(self.home)
+        self.backend = Backend()
+        self.dispatch = Dispatcher(self.store, self.backend)
+        self.channel = events.create(self.store.channels)["channel_id"]
+        self.target = self.store.bind("server", "account", "thread")
+
+    def watch(self, key, name=None, target=None):
+        return self.store.watch_once(key, self.channel, target=target or self.target,
+                                     after=0, name=name)["watch_id"]
+
+    def emit(self, name):
+        publish(self.store.channels, self.channel, name, name, {"n": 42})
+
+    def status(self, watch):
+        return self.store.watch_get(watch)["status"]
+
+    async def test_reverse_order_and_overlap(self):
+        self.emit("early")
+        self.emit("late")
+        a = self.watch("1", "late")
+        self.assertEqual(a, self.watch("1", "late"))
+        with self.assertRaises(ValueError):
+            self.watch("1", "early")
+        b = self.watch("2", "late")
+        await self.dispatch.scan()
+        self.store.watch_cancel(a)
+        await self.dispatch.tick()
+        self.assertEqual((self.status(a), self.status(b)), ("cancelled", "completed"))
+        c = self.watch("3", "early")
+        d = self.watch("4", "late")
+        await self.dispatch.scan()
+        await self.dispatch.tick()
+        self.assertEqual((self.status(c), self.status(d)), ("completed", "completed"))
+        self.assertEqual([m["event"]["seq"] for m in self.backend.inputs], [2, 1])
+
+    async def test_cancel_before_claim(self):
+        watch = self.watch("1")
+        self.emit("ready")
+        await self.dispatch.scan()
+        stale, = self.store.heads()
+        self.store.watch_cancel(watch)
+        await self.dispatch.step(stale)
+        self.assertEqual(self.backend.inputs, [])
+
+    async def test_crash_after_backend_acceptance(self):
+        watch = self.watch("1")
+        self.emit("ready")
+        await self.dispatch.scan()
+        script = """
+import asyncio,os,sys
+from pathlib import Path
+from interrupt_v2.control import Control
+from interrupt_v2.dispatch import Dispatcher
+class Backend:
+    async def prepare(self,item):
+        return 'start',None
+    async def submit(self,item,expected):
+        (root/'receipt').write_text(item['prompt'], encoding='utf8')
+        os._exit(73)
+root=Path(sys.argv[1])
+asyncio.run(Dispatcher(Control(root),Backend()).tick())
+"""
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-c", script, str(self.home))
+        self.assertEqual(await proc.wait(), 73)
+        self.assertEqual(self.status(watch), "submitting")
+        self.assertEqual(self.store.watch_cancel(watch)["status"], "too_late")
+        self.backend.inputs.append(json.loads((self.home / "receipt").read_text(encoding="utf8").split("\n")[1]))
+        await Dispatcher(Control(self.home), self.backend).tick()
+        self.assertEqual(self.status(watch), "completed")
+        self.assertEqual(len(self.backend.inputs), 1)
+
+    async def test_ambiguous_blocks_only_one_thread(self):
+        first = self.watch("1", "a")
+        second = self.watch("2", "b")
+        self.emit("a")
+        self.emit("b")
+        await self.dispatch.scan()
+        row, = self.store.heads()
+        self.store.move(row, "submitting", mode="start")
+        other = self.watch("3", target=self.store.bind("server", "account", "other"))
+        await self.dispatch.scan()
+        await self.dispatch.tick()
+        await self.dispatch.tick()
+        self.assertEqual([self.status(w) for w in (first, second, other)],
+                         ["uncertain", "queued", "completed"])
+        self.assertEqual(len(self.backend.inputs), 1)
+
+    async def test_steer_and_identity(self):
+        first = self.watch("1", "a")
+        second = self.watch("2", "b")
+        self.emit("a")
+        self.emit("b")
+        await self.dispatch.scan()
+        self.backend.active = "abc"
+        await self.dispatch.tick()
+        self.assertEqual(self.status(first), "accepted")
+        self.backend.blocked = True
+        await self.dispatch.tick()
+        self.assertEqual(self.status(second), "blocked")
+        self.assertEqual(len(self.backend.inputs), 1)
+
+    async def test_run_registration(self):
+        continuation = dict(target=self.target, name="demo.ready", after=0)
+        with self.assertRaises(ValueError):
+            self.store.run_start("job", "demo", {}, dict(continuation, action="resume_if_unchanged"))
+        result = self.store.run_start("job", "demo", {}, continuation)
+        self.assertEqual(result, Control(self.home).run_start("job", "demo", {}, continuation))
+        self.assertEqual(self.status(result["watch_id"]), "waiting")
+        with self.store.transaction(False) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM runs").fetchone()[0], 1)
+
+    async def test_wake(self):
+        watch = self.watch("wait")
+        task = asyncio.create_task(self.dispatch.run())
+        try:
+            async with asyncio.timeout(6):
+                while not self.dispatch.channels:
+                    await asyncio.sleep(.05)
+                self.emit("a")
+                while self.status(watch) != "completed":
+                    await asyncio.sleep(.05)
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task

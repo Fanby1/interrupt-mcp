@@ -1,0 +1,165 @@
+"""Single-owner asynchronous delivery loop. The database is the durable queue."""
+import asyncio
+from collections import defaultdict
+from dataclasses import dataclass
+import logging
+import random
+import time
+
+from watchdog.events import FileSystemEventHandler
+from watchdog.observers import Observer
+
+
+class WrongTarget(Exception):
+    """Cannot verify the original backend, account or thread."""
+
+
+class Rejected(Exception):
+    """Backend explicitly guarantees no input was accepted."""
+
+
+@dataclass(frozen=True)
+class Receipt:
+    turn_id: str
+    state: str = "running"
+
+
+class Dispatcher:
+    def __init__(self, store, backend):
+        self.store = store
+        self.backend = backend
+        self.wake = asyncio.Event()
+        self.dirty = set()
+        self.rescan = True
+        self.lock = asyncio.Lock()
+        self.calls = asyncio.Semaphore(8)
+        self.offline = {}
+        self.degraded = {}
+        self.channels = set()
+
+    def changed(self, channel=None):
+        if channel is None:
+            self.rescan = True
+        elif channel in self.channels:
+            self.dirty.add(channel)
+        else:
+            return
+        self.wake.set()
+
+    async def scan(self, dirty=None):
+        groups = defaultdict(list)
+        for w in await asyncio.to_thread(self.store.waiting):
+            groups[w["channel_id"]].append(w)
+        self.channels = set(groups)
+        for channel in self.channels if dirty is None else self.channels.intersection(dirty):
+            try:
+                await asyncio.to_thread(self.store.match, channel, groups[channel])
+                self.degraded.pop(channel, None)
+            except Exception as exc:
+                self.degraded[channel] = type(exc).__name__
+
+    async def step(self, item):
+        async def move(status, **kwargs):
+            return await asyncio.to_thread(self.store.move, item, status, **kwargs)
+
+        phase = item["status"]
+        backend = item["backend_id"]
+        try:
+            async with self.calls, asyncio.timeout(15):
+                if phase == "queued":
+                    # prepare must verify the binding and choose start or a specific active turn.
+                    mode, expected = await self.backend.prepare(item)
+                    if mode not in ("start", "steer") or (mode == "steer" and not expected):
+                        raise WrongTarget("unverified submission mode")
+                    if not await move("submitting", mode=mode, expected=expected):
+                        return  # cancellation won
+                    phase = "submitting"
+                    item.update(status=phase, mode=mode, expected_turn=expected, prepared_here=True)
+                    receipt = await self.backend.submit(item, expected)
+                else:
+                    # Never replay a submission on an ambiguous transport failure.
+                    receipt = await self.backend.lookup(item)
+            self.offline.pop(backend, None)
+        except WrongTarget:
+            await move("blocked", reason="target_unverified")
+            return
+        except Rejected:
+            if phase == "queued" or item.get("prepared_here"):
+                await move("queued", reason="rejected", delay=1)
+            else:
+                await move("uncertain", reason="recheck_failed")
+            return
+        except Exception as exc:
+            delay = min(60, 2 ** min(6, item["failures"]) * random.uniform(1, 1.2))
+            if isinstance(exc, (ConnectionError, TimeoutError)):
+                self.offline[backend] = time.monotonic() + delay
+            await move("reconciling" if phase == "submitting" else phase,
+                       reason=type(exc).__name__, delay=delay)
+            return
+
+        if not receipt or not receipt.turn_id or (item["turn_id"] and item["turn_id"] != receipt.turn_id):
+            await move("uncertain", reason="missing_or_inconsistent_receipt")
+        elif item["mode"] == "steer" and receipt.turn_id != item["expected_turn"]:
+            await move("uncertain", reason="active_turn_changed")
+        elif item["mode"] == "steer":
+            await move("accepted", turn=receipt.turn_id)
+        elif receipt.state == "running":
+            await move("tracking", turn=receipt.turn_id, delay=2)
+        elif receipt.state in ("completed", "failed"):
+            await move("completed" if receipt.state == "completed" else "turn_failed", turn=receipt.turn_id)
+        else:
+            await move("uncertain", reason="unknown_turn_state", turn=receipt.turn_id)
+
+    async def tick(self):
+        async with self.lock:
+            heads = await asyncio.to_thread(self.store.heads)
+            results = await asyncio.gather(*(self.step(row) for row in heads
+                                            if self.offline.get(row["backend_id"], 0) <= time.monotonic()),
+                                           return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception):
+                    logging.error("delivery step failed: %s", type(result).__name__)
+
+    async def run(self, sweep=30):
+        loop = asyncio.get_running_loop()
+        dispatcher = self
+
+        class Handler(FileSystemEventHandler):
+            def on_any_event(self, event):
+                if event.event_type in ("modified", "created", "deleted", "moved"):
+                    from pathlib import Path
+                    for path in (event.src_path, event.dest_path):
+                        if path:
+                            loop.call_soon_threadsafe(dispatcher.changed, Path(path).parent.name)
+
+        observer = Observer()
+        observer.schedule(Handler(), str(self.store.channels), recursive=True)
+        try:
+            try:
+                observer.start()
+            except (OSError, RuntimeError):
+                self.degraded["observer"] = "polling"
+                sweep = 2
+            next_scan = 0
+            while True:
+                self.wake.clear()
+                dirty, self.dirty = self.dirty, set()
+                try:
+                    if self.rescan or loop.time() >= next_scan:
+                        self.rescan = False
+                        next_scan = loop.time() + sweep
+                        await self.scan()
+                    elif dirty:
+                        await self.scan(dirty)
+                    await self.tick()
+                except Exception:
+                    logging.exception("delivery cycle failed")
+                    self.rescan = True
+                try:
+                    await asyncio.wait_for(self.wake.wait(), 1)
+                except TimeoutError:
+                    pass
+        finally:
+            observer.stop()
+            if observer.is_alive():
+                await asyncio.to_thread(observer.join)
