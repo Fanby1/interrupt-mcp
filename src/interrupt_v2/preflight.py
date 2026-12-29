@@ -149,14 +149,20 @@ async def inspect(*, backend=None, audit=False):
 @contextmanager
 def freeze():
     """Nonblocking rehearsal barrier. Never alter registrations or restart v1."""
-    import fcntl
     runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "interrupt-mcp"
     state = Path.home() / ".local/state/interrupt-mcp"
     update = Path.home() / ".local/lib/interrupt-mcp/update.lock"
-    gate = runtime / "app.sock.admission.lock"
-    backend = runtime / "app.sock.backend"
-    if not backend.is_socket():
-        raise RuntimeError("missing private backend")
+    with admission(update, runtime / "app.sock.admission.lock", state):
+        backend = runtime / "app.sock.backend"
+        if not backend.is_socket():
+            raise RuntimeError("missing private backend")
+        yield backend
+
+
+@contextmanager
+def admission(update, gate, state):
+    """Exclude v1 work, including during recovery when the backend is stopped."""
+    import fcntl
     with update.open("rb") as updater, gate.open("rb") as router:
         fcntl.flock(updater, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(router, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -170,7 +176,7 @@ def freeze():
             with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=0)) as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
-                    yield backend
+                    yield path
                 finally:
                     db.rollback()
         finally:

@@ -19,7 +19,7 @@ def registration(text):
     return tomllib.loads(text)["mcp_servers"]["interrupt"]
 
 
-def stage(home, legacy, python):
+def plan(home, legacy, python):
     path = Path(legacy["path"])
     text = read(path)
     expected = dict(command=legacy["command"], args=[legacy["script"]["path"], "serve"])
@@ -39,14 +39,22 @@ def stage(home, legacy, python):
     new = ("command = " + json.dumps(str(python), ensure_ascii=False) + matches[0]["sep"]
            + "args = " + json.dumps(args, ensure_ascii=False))
     replace(text, old, new)
+    return dict(path=str(path), old=old, new=new)
+
+
+def stage(home, legacy, python):
     journal = home / "registration.json"
     if journal.exists() or journal.is_symlink():
         raise ValueError("existing registration journal")
-    save(journal, dict(path=str(path), old=old, new=new))
+    save(journal, plan(home, legacy, python))
 
 
 def apply(home, *, rollback=False):
     record = json.loads(read(home / "registration.json"))
+    return edit(record, rollback=rollback)
+
+
+def edit(record, *, rollback=False):
     path = Path(record["path"])
     before, after = (record[key] for key in (("new", "old") if rollback else ("old", "new")))
     text = read(path)

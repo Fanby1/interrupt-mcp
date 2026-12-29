@@ -32,6 +32,8 @@ class Delivery:
         if not self.ready:
             raise ValueError("recovering")
         if method == "maintenance":
+            if (self.store.home / "offline.json").exists():
+                raise ValueError("unfinished offline route transaction")
             journal = self.store.home / "switch.json"
             if journal.exists():
                 tx = json.loads(journal.read_text(encoding="utf8"))

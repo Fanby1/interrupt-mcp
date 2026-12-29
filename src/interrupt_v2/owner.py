@@ -4,7 +4,7 @@ import os
 
 
 @contextmanager
-def owner(home, service):
+def owner(home, service, *, recovering_routes=False):
     if service not in ("delivery", "session", "installer"):
         raise ValueError("invalid service")
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -26,6 +26,8 @@ def owner(home, service):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise RuntimeError(f"{service} lock unavailable") from exc
+        if service == "installer" and not recovering_routes and (home / "offline.json").exists():
+            raise RuntimeError("unfinished offline route transaction")
         yield
 
 
@@ -49,6 +51,8 @@ def client_access(home):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
         except OSError as exc:
             raise RuntimeError("installer active, reconnect after maintenance") from exc
+        if (home / "offline.json").exists():
+            raise RuntimeError("unfinished offline route transaction")
         if (home / "switch.json").exists():
             raise RuntimeError("unfinished switch: run recover")
         yield
