@@ -35,9 +35,11 @@ if ($p.operation -eq "install") {
     }
     $task = @{Action=$action; Principal=$principal}
     if ($p.persistent) {
-        $task.Trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-        $opt.RestartCount = 10
-        $opt.RestartInterval = New-TimeSpan -Minutes 1
+        # Forced termination may not count as a failed task. The scheduler
+        # ignores repeated starts while the original instance is running.
+        $login = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $retry = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+        $task.Trigger = @($login, $retry)
     }
     $task.Settings = New-ScheduledTaskSettingsSet @opt
     Register-ScheduledTask -TaskName $name -TaskPath '\' @task | Out-Null

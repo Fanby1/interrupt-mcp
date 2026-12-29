@@ -352,3 +352,36 @@ asyncio.run(Dispatcher(Control(root),Backend()).tick())
         self.assertFalse(self.store.inventory()["action_required"])
         self.assertEqual(self.status(watch), "completed")
         self.assertEqual(len(self.backend.inputs), 1)
+
+    async def test_recovery_validates_result_and_worker_identity_before_launch(self):
+        from unittest.mock import Mock
+        import psutil
+        from interrupt_v2.runs import Runs
+        from interrupt_v2.runner import save
+
+        run = self.store.run_start("recover", "demo", {})
+        key = run["run_id"]
+        host = Mock()
+        runs = Runs(self.store, host)
+        runs.reconcile(launch=False)
+        host.launch.assert_not_called()
+        self.assertEqual(runs.get(key)["status"], "pending")
+        runs.reconcile()
+        host.launch.assert_called_once()
+        directory = runs.path(run)
+        identity = dict(run_id=key, attempt=1)
+        process = psutil.Process()
+        save(directory / "intent.json", dict(identity, runner=process.pid, runner_birth=process.create_time()))
+        save(directory / "started.json", dict(identity, pid=process.pid, birth=process.create_time() - 1))
+        runs.reconcile()
+        self.assertEqual(runs.get(key)["last_error"], "worker_replaced")
+        for status in ("pending", "completed"):
+            save(directory / "result.json", dict(identity, status=status, exit_code=7))
+            runs.reconcile()
+            self.assertEqual(runs.get(key)["status"], "unknown")
+            host.release.assert_not_called()
+        save(directory / "result.json", dict(identity, status="failed", exit_code=7))
+        runs.reconcile()
+        self.assertEqual(runs.get(key)["status"], "failed")
+        host.launch.assert_called_once()
+        host.release.assert_called_once_with(key)

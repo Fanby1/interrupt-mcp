@@ -195,7 +195,7 @@ class Dispatcher:
         if wait and pending:
             await asyncio.gather(*pending)
 
-    async def run(self, sweep=30):
+    async def run(self, sweep=30, *, indexed=None):
         loop = asyncio.get_running_loop()
         dispatcher = self
 
@@ -224,6 +224,8 @@ class Dispatcher:
                         self.rescan = False
                         next_scan = loop.time() + sweep
                         await self.scan()
+                        if indexed is not None:
+                            indexed.set()
                     elif dirty:
                         await self.scan(dirty)
                     await self.tick(wait=False)

@@ -83,29 +83,49 @@ class Runs:
             if data["run_id"] != run["run_id"] or data["attempt"] != 1:
                 return "unknown", None, "identity_mismatch"
             if kind == "result":
-                return data["status"], data["exit_code"], data.get("error")
+                status, code = data["status"], data["exit_code"]
+                valid = ((status == "launch_failed" and code is None) or
+                         (type(code) is int and (status == "cancelled" or
+                          (status == "completed" and code == 0) or (status == "failed" and code != 0))))
+                if not valid or not isinstance(data.get("error"), (str, type(None))):
+                    return "unknown", None, "invalid_result"
+                return status, code, data.get("error")
             try:
                 if psutil.Process(data["runner"]).create_time() != data["runner_birth"]:
                     return "unknown", None, "runner_replaced"
             except psutil.Error:
                 return "unknown", None, "runner_missing"
-            if (directory / "started.json").exists():
+            started = directory / "started.json"
+            if started.exists():
+                child = json.loads(started.read_text(encoding="utf8"))
+                if child["run_id"] != run["run_id"] or child["attempt"] != 1:
+                    return "unknown", None, "worker_identity_mismatch"
+                try:
+                    process = psutil.Process(child["pid"])
+                    if child["birth"] is None or process.create_time() != child["birth"]:
+                        return "unknown", None, "worker_replaced"
+                    if process.status() == psutil.STATUS_ZOMBIE:
+                        return "unknown", None, "awaiting_result"
+                except psutil.Error:
+                    return "unknown", None, "awaiting_result"
                 return "running", None, None
         if time.time() - run["created"] > 30:
             return "launch_unknown", None, "no_start_evidence"
         return "launching", None, None
 
-    def reconcile(self):
+    def reconcile(self, *, launch=True):
         with self.store.transaction(False) as db:
             rows = [dict(r) for r in db.execute("""SELECT * FROM runs WHERE status IN
                     ('pending','launching','running','unknown','launch_unknown')""")]
         for run in rows:
             try:
                 if run["status"] == "pending":
+                    if not launch:
+                        continue
                     if self._start(run) is False:
                         continue
                 status, code, error = self._evidence(run)
-            except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, OverflowError) as exc:
                 status, code, error = "launch_unknown", None, type(exc).__name__
             if status in ("completed", "failed", "cancelled", "launch_failed") and hasattr(self.host, "release"):
                 try:

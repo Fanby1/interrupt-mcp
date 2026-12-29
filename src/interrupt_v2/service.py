@@ -73,11 +73,12 @@ class Delivery:
 
     async def run(self):
         async with listen(self.store.home, "delivery", self.handle):
-            await database_call(self.runs.reconcile)
-            await self.dispatch.scan()
+            await database_call(self.runs.reconcile, launch=False)
+            indexed = asyncio.Event()
             async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(self.dispatch.run(indexed=indexed))
+                await indexed.wait()
                 tasks.create_task(self.monitor())
-                tasks.create_task(self.dispatch.run())
                 self.ready = True
                 await asyncio.Future()
 

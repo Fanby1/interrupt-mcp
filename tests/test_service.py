@@ -112,3 +112,39 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ConnectionError):
                 await rpc.call(root, "delivery", "run_start")
             self.assertFalse(touched)
+
+    async def test_recovery_blocks_new_launches_until_initial_index_is_ready(self):
+        from unittest.mock import Mock
+        from interrupt_v2.service import Delivery
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        host = Mock()
+        delivery = Delivery(home, Mock(), host)
+        delivery.store.run_start("existing", "demo", {})
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        scan = delivery.dispatch.scan
+
+        async def paused_scan():
+            entered.set()
+            await release.wait()
+            await scan()
+
+        delivery.dispatch.scan = paused_scan
+        task = asyncio.create_task(delivery.run())
+        try:
+            async with asyncio.timeout(10):
+                await entered.wait()
+                health = await rpc.call(home, "delivery", "health")
+                self.assertEqual(health["state"], "recovering")
+                host.launch.assert_not_called()
+                with self.assertRaisesRegex(RuntimeError, "recovering"):
+                    await rpc.call(home, "delivery", "run_start", request_id="new", job="demo", params={})
+                release.set()
+                while not host.launch.called:
+                    await asyncio.sleep(.05)
+                self.assertEqual((await rpc.call(home, "delivery", "health"))["state"], "ready")
+                host.launch.assert_called_once()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

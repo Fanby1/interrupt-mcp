@@ -136,3 +136,9 @@ interrupt --home PROFILE doctor --mode full
 ```
 
 自检在一次性目录启动独立服务、终端与本地固定应答，不使用目标 profile 的聊天记录或模型凭据。仅把验证结果写入 PROFILE/terminal-probe.json。重测开始后旧通过结果失效。测试失败或中断会保留 incomplete。doctor 的 clients.terminal.state 为 verified_in_isolation 表示当前平台、Python、关键依赖、新版代码、Codex 二进制摘要与运行中的服务匹配这次隔离实验。启用 --vscode 的模式未纳入此实验。stale 或 unmatched 需要检查版本和启动模式。结果供诊断使用，不授予投递权限，不证明真实账号、IDE、Desktop 或自动恢复 Goal 的可用性。
+
+### 异常退出后的恢复
+
+Delivery 报告 recovering 时仅接受健康检查。它先核对已发起任务的证据，启动文件监听或降级为轮询，再完成首次订阅补扫。随后恢复排队任务与新的请求。可使用 `status` 检查 gate、last_scan 和 degraded。暂停状态跨进程重启保留。
+
+在 `runs list` 中，running 需要 Runner 与 Worker 的进程身份和创建时间都匹配。进程退出但结果尚未写入时可能短暂报告 unknown 和 awaiting_result，稍后会复查。身份冲突、无法确认启动或结果状态与退出码矛盾时，保留任务目录和日志，不会因缺少可靠证据而自动重跑。不要仅凭旧 PID 终止进程。

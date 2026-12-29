@@ -38,6 +38,7 @@ async def restored(home, role, previous):
             try:
                 current = await rpc.call(home, role, "health")
                 if current["service_pid"] != previous and current["state"] == "ready":
+                    print("Recovered", role, flush=True)
                     return current
             except (OSError, asyncio.IncompleteReadError):
                 pass
