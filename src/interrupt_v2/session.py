@@ -61,7 +61,7 @@ def windows_session_job():
     # scheduled Delivery and Runner processes must never inherit it.
     import win32api
     import win32job
-    job = win32job.CreateJobObject(None, None)
+    job = win32job.CreateJobObject(None, "InterruptSession-" + secrets.token_hex(24))
     kind = win32job.JobObjectExtendedLimitInformation
     limits = win32job.QueryInformationJobObject(job, kind)
     limits["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
