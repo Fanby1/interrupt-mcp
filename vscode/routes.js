@@ -25,11 +25,15 @@ function locate(command, search = process.env.PATH || '') {
   }
 }
 
-function bundled(root) {
+function bundled(root, platform = process.platform, cpu = process.arch) {
   if (!root) return
-  const arch = {x64:'x86_64', arm64:'aarch64'}[process.arch]
-  const bin = path.join(root, 'bin', process.platform + '-' + arch, 'codex' + suffix)
-  if (executable(bin)) return bin
+  const arch = {x64:'x86_64', arm64:'aarch64'}[cpu]
+  const system = {darwin:'macos', win32:'windows', linux:'linux'}[platform]
+  if (!arch || !system) return
+  for (const folder of new Set([system, platform])) {
+    const bin = path.join(root, 'bin', folder + '-' + arch, platform === 'win32' ? 'codex.exe' : 'codex')
+    if (executable(bin)) return bin
+  }
 }
 
 function target() {

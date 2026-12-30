@@ -123,3 +123,19 @@ test('existing disabled Local entry is preserved', {skip: !process.env.LAB_CODEX
   assert.equal(fs.readFileSync(config,'utf8'),original)
   assert(!fs.existsSync(path.join(dir,'.interrupt-mcp/vscode-local/venv')))
 })
+
+test('official extension platform directories', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'codex-layout-'))
+  t.after(()=>fs.rmSync(root,{force:true,recursive:true}))
+  const {bundled} = require('./routes')
+  for (const [system,arch,dir,file] of [
+    ['win32','x64','windows-x86_64','codex.exe'],
+    ['darwin','arm64','macos-aarch64','codex'],
+    ['linux','x64','linux-x86_64','codex']
+  ]) {
+    const bin = path.join(root,'bin',dir,file)
+    fs.mkdirSync(path.dirname(bin),{recursive:true})
+    fs.writeFileSync(bin,'fixture',{mode:0o700})
+    assert.equal(bundled(root,system,arch),bin)
+  }
+})

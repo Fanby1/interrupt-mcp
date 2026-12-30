@@ -9,7 +9,13 @@ async function main() {
   const data = path.join(root,'data')
   const args = ['--user-data-dir',data,'--extensions-dir',path.join(root,'extensions')]
   const options = {version:'stable'}
-  const vscodeExecutablePath = await downloadAndUnzipVSCode(options)
+  let vscodeExecutablePath = await downloadAndUnzipVSCode(options)
+  if (process.platform === 'darwin' && !fs.existsSync(vscodeExecutablePath)) {
+    const dir = path.dirname(vscodeExecutablePath)
+    const executable = require('node:child_process').execFileSync('/usr/libexec/PlistBuddy',
+      ['-c','Print :CFBundleExecutable',path.join(dir,'..','Info.plist')],{encoding:'utf8'}).trim()
+    vscodeExecutablePath = path.join(dir,executable)
+  }
   process.env.CODEX_HOME = path.join(root,'codex')
   fs.mkdirSync(process.env.CODEX_HOME)
   fs.mkdirSync(path.join(data,'User'),{recursive:true})
