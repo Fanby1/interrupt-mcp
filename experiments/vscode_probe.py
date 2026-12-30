@@ -206,6 +206,11 @@ exports.run = async () => {
     env = {key: os.environ[key] for key in ("PATH", "DISPLAY", "XAUTHORITY", "LANG", "USER")
            if key in os.environ}
     env.update(HOME=str(root), CODEX_HOME=str(home / "codex"), INTERRUPT_V2_HOME=str(home))
+    if os.getenv("LAB_FULL_PATH_ROUTE"):
+        env["PATH"] = str(executable.parent) + os.pathsep + env["PATH"]
+        config = json.loads((settings / "settings.json").read_text())
+        config["chatgpt.cliExecutable"] = "interrupt-codex"
+        save(settings / "settings.json", config)
     return home, os.environ["LAB_CODEX"], env
 
 

@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import threading
@@ -95,21 +96,62 @@ async def _bridge(home, vscode):
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
+def native_binary(path):
+    if not path.is_absolute():
+        raise ValueError("expected an absolute native Codex path")
+    binary = path.resolve(strict=True)
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise ValueError("native Codex must be executable")
+    if binary.stem.lower() in {"interrupt-codex", "interrupt-desktop-codex"}:
+        raise ValueError("recursive Codex adapter")
+    return binary
+
+
+def register_native(home, path):
+    """Pin the native executable used only when Full is unregistered."""
+    from .owner import owner
+    from .runner import save
+    with owner(home, "installer"):
+        binary = native_binary(path)
+        if binary.is_relative_to(home / "codex"):
+            raise ValueError("choose Codex outside the managed profile")
+        config = {"codex": str(binary)}
+        save(home / "vscode-native.json", config)
+        return config
+
+
 def adapter():
-    """Experimental IDE entry point. Never fall back to a separate writer."""
-    from pathlib import Path
-    home = Path(os.environ.get("INTERRUPT_V2_HOME", ""))
+    """One host-local command. Never retry a failed Full launch as native."""
+    from platformdirs import user_state_path
+    if os.getenv("INTERRUPT_NATIVE_CHILD"):
+        sys.exit("recursive Codex adapter")
+    home = Path(os.environ.get("INTERRUPT_V2_HOME", user_state_path("interrupt-v2", appauthor=False)))
     if not home.is_absolute():
-        sys.exit("set INTERRUPT_V2_HOME to an absolute isolated profile path")
+        sys.exit("expected an absolute INTERRUPT_V2_HOME")
+    home = home.resolve()
+    if not home.is_dir():
+        sys.exit("configure interrupt vscode-native --codex PATH or enable full --vscode")
     args = sys.argv[1:]
-    if args == VSCODE_ARGS + ["app-server", "--analytics-default-enabled"]:
-        asyncio.run(bridge(home.resolve(), vscode=True))
-    elif args in (["app-server"], ["app-server", "--analytics-default-enabled"]):
-        asyncio.run(bridge(home.resolve()))
-    elif args in (["--version"], ["-V"]):
-        binary = json.loads((home / "services.json").read_text(encoding="utf8"))["codex"]
-        if Path(binary).samefile(sys.argv[0]):
-            sys.exit("recursive Codex adapter")
-        return subprocess.call([binary, *args])
-    else:
-        sys.exit("unsupported IDE launch arguments")
+    with client_access(home):
+        manifest = home / "services.json"
+        native = home / "vscode-native.json"
+        if not os.path.lexists(manifest) and native.exists():
+            if (home / "active-route.json").exists():
+                sys.exit("active managed route without Full registration")
+            binary = native_binary(Path(json.loads(native.read_text(encoding="utf8"))["codex"]))
+            if binary.samefile(sys.argv[0]):
+                sys.exit("recursive Codex adapter")
+            if os.getenv("CODEX_HOME") and Path(os.environ["CODEX_HOME"]).resolve() == home / "codex":
+                sys.exit("native Codex cannot use the managed profile")
+            return subprocess.call([str(binary), *args], env=dict(os.environ, INTERRUPT_NATIVE_CHILD="1"))
+        if args == VSCODE_ARGS + ["app-server", "--analytics-default-enabled"]:
+            asyncio.run(_bridge(home, True))
+        elif args in (["app-server"], ["app-server", "--analytics-default-enabled"]):
+            asyncio.run(_bridge(home, False))
+        elif args in (["--version"], ["-V"]):
+            binary = native_binary(Path(json.loads(manifest.read_text(encoding="utf8"))["codex"]))
+            if binary.samefile(sys.argv[0]):
+                sys.exit("recursive Codex adapter")
+            return subprocess.call([str(binary), *args])
+        else:
+            sys.exit("unsupported IDE launch arguments")

@@ -102,6 +102,26 @@ Session 从原配置读取当前选中的提供商。凭据通过子进程环境
 
 ### 实验性 IDE 启动器与切换保护
 
+VS Code 统一使用命令名。先在每个扩展宿主安装 V2，确认扩展进程的 PATH 能从可信安装目录找到 interrupt-codex。不要把当前目录或项目目录加入搜索路径。只在隔离实例中验证以下用户设置，未安装启动器的宿主会启动失败。
+
+```json
+{"chatgpt.cliExecutable": "interrupt-codex"}
+```
+
+每个宿主独立登记原生 Codex 的绝对路径。插件更新导致路径变化时重新登记。默认使用与 interrupt 相同的用户状态目录。若使用自定义目录，在扩展宿主启动前将 INTERRUPT_V2_HOME 设为与管理命令一致的绝对路径。
+
+```sh
+interrupt vscode-native --codex /absolute/path/to/codex
+```
+
+没有 Full 注册时，启动器使用已登记的原生程序和原有参数。关闭该宿主的客户端后，可用以下命令启用共享服务。
+
+```sh
+interrupt enable full --codex /absolute/path/to/codex --vscode
+```
+
+Full 注册优先。未启用 VS Code 支持、服务中断、维护或启动失败时不会自动改为原生执行。按维护流程关闭客户端并完成 `interrupt disable full --drain` 后，下次启动使用已登记的原生程序。两种模式不迁移线程。恢复插件默认入口只需删除该用户设置。此设置属于 application，远端不能单独覆盖，同一宿主的多个连接默认共用选择。
+
 在隔离的编辑器进程中设置 INTERRUPT_V2_HOME 为绝对路径，使用安装环境中的 interrupt-codex（Windows 为 interrupt-codex.exe）作为实验 CLI。默认支持版本查询、app-server 和 app-server --analytics-default-enabled。使用独立测试目录执行 `interrupt --home PROFILE enable full --codex CODEX --vscode` 时，Session 还会启用实测扩展指定的 code_mode_host 和 windows_sandbox_service 两项功能。启动器只接受已验证的这一组额外参数。该选项会影响此 Session 下所有客户端。请保留日常配置。
 
 新版 connect、bridge 和该启动器的协议连接共同持有安装器共享锁。先关闭这些客户端再升级或停用。安装器占用期间拒绝新连接，存在未完成的 switch.json 时先 recover。安装器逐页检查已加载线程。该保护仅覆盖使用新版入口且启动器存活的连接，旧客户端、绕过入口的直接连接或启动器异常退出后残留的子进程仍需手工确认断开。

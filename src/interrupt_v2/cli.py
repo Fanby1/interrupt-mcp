@@ -24,6 +24,7 @@ def main():
     cutover.add_argument("--clients-closed", action="store_true")
     cutover.add_argument("--review")
     commands.add_parser("bridge")
+    commands.add_parser("vscode-native").add_argument("--codex", required=True, type=Path)
     commands.add_parser("desktop-open").add_argument("items", nargs="*")
     commands.add_parser("desktop").add_argument("thread_id", nargs="?")
     commands.add_parser("provider").add_argument("--config", required=True)
@@ -68,6 +69,10 @@ def main():
     home = Path(args.home or os.getenv("INTERRUPT_V2_HOME") or user_state_path("interrupt-v2", appauthor=False)).resolve()
     if args.command != "preflight":
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if args.command == "vscode-native":
+        from .client import register_native
+        print(json.dumps(register_native(home, args.codex)))
+        return
     if args.command == "preflight":
         from .preflight import inspect, rehearse
         result = asyncio.run(rehearse() if args.rehearse else inspect(audit=args.receipts))

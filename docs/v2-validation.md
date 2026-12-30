@@ -297,3 +297,40 @@ Local 从写入返回计至等待者收到结果，恢复测到第一次返回�
 首次启动在虚拟盘上登记两个任务。一个 Worker 写入事件后仍在运行，另一个 Runner 已持久化成功结果，控制库尚未核对。同步虚拟盘后，宿主测试程序只强停该 QEMU 进程，再用同一虚拟盘启动，确认内核 boot_id 改变。重试两个请求仍返回原 ID。两次核对后无退出证据的任务为 unknown，停止请求没有写入终止标记，Worker 启动记录只有一条。已有结果的任务恢复为 completed，退出码 0。补扫两次只有一条匹配投递。此前另一次观察到 PID 被复用，创建时间不符时也返回 unknown。
 
 本实验使用包内 Control、Runs、Runner、Dispatcher 和 ProcessHost，独立验证跨内核重启的持久状态。未测试断电导致的未落盘数据损坏、用户登录后系统服务自启动、macOS 或 Windows 整机重启。
+
+### Linux 原生 Unix 套接字与插件自动发现
+
+使用安装了项目依赖的 Python，LAB_CODEX 指向绝对路径。普通模式运行
+`python experiments/native_socket.py`。插件模式将 LAB_CODEX 指向
+openai.chatgpt-26.1120.50957-linux-x64/bin/linux-x86_64/codex，运行
+`xvfb-run -a python experiments/native_socket.py --vscode`。使用临时 HOME、
+CODEX_HOME、空工作区和本地 Responses 固定应答。无需启动系统 daemon。
+
+Codex 0.171.0-alpha.13.2 和 0.180.0-alpha.5.1 默认 stdio 启动时未观察到
+控制套接字，显式 --listen unix:// 创建
+`$CODEX_HOME/app-server-control/app-server-control.sock`。实验在该路径放置
+透明字节转发器记录连接，将流量转至 --listen unix://PATH 的独立服务端
+（套接字权限 0600）。两个 WebSocket 客户端连接同一服务，第二个接回空闲线程
+并启动回合，第一个收到对应完成通知。断开全部连接后新连接追加回合，重新接回
+核对三个回合 ID 和顺序。app-server proxy --sock 接受 HTTP Upgrade 并返回
+101，直接写入逐行 initialize 在 3 秒内未返回有效 JSON。
+
+正向连接检测通过后清空记录，再使用原版 VS Code 扩展副本、同一 CODEX_HOME、
+无 chatgpt.cliExecutable 的临时设置激活侧栏和新建聊天。观察到扩展启动
+app-server --analytics-default-enabled，未连接默认套接字。仅覆盖该版本启动阶段。
+本实验直接调用 turn/start 模拟投递，未经过 Full 的网关、身份与审批路由或
+订阅去重。不得将控制套接字直接作为已授权的生产投递入口。
+
+### VS Code 按主机选择 CLI
+
+VS Code 1.148.0，设置 LAB_CODEX 为 Linux x64 扩展内 bin/linux-x86_64/codex
+的绝对路径，运行 `xvfb-run -a python experiments/vscode_routes.py`。
+26.1120.50957 在两个隔离用户数据目录分别配置不同的绝对路径，两个真实扩展
+宿主分别读取并启动预期程序，工作区内冲突值无效。设置 LAB_PATH_ROUTE=1 后
+用 26.1218.102019 重测，两个实例使用相同的 interrupt-codex 命令名，通过
+PATH 启动已安装的适配器，各自按默认用户状态目录中登记的路径定位不同启动器，两者均转发至各自副本的内置 Codex。两版插件清单中
+chatgpt.cliExecutable 都是 application，远程设置不能单独覆盖。
+实验使用本地图形实例模拟两种宿主环境，没有建立 Remote SSH 连接。实际使用前
+需确认扩展运行位置及宿主 PATH，避免从工作区或不可信目录解析命令。
+
+使用 LAB_FULL_PATH_ROUTE=1 执行 vscode_probe.py，26.1120.50957 经 PATH 找到 interrupt-codex，Full 模式通过初始化、配置读取和预置线程可见性检查。
