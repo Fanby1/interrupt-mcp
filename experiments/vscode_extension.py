@@ -22,8 +22,9 @@ def test(root, package):
     (root / "driver/test.js").write_text("""
 const v = require('vscode'), assert = require('assert'), fs = require('fs')
 exports.run = async () => {
-    const plugin = v.extensions.getExtension('fanby1.interrupt-mcp')
+    const plugin = v.extensions.getExtension('Fanby1.interrupt-mcp')
     assert(plugin)
+    assert.strictEqual(plugin.packageJSON.publisher, 'Fanby1')
     await plugin.activate()
     const snapshot = () => v.workspace.getConfiguration('chatgpt').get('cliExecutable')
     const original = snapshot()
