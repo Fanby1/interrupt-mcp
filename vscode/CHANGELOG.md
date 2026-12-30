@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.3.2
+
+- 新增中英文介绍和可直接试用的任务示例。
+- Added Chinese and English introductions with a demo you can run in Codex.
+
 ## 0.3.1
 
 - 修正 Windows 和 macOS 官方 Codex 内置程序的目录识别。
