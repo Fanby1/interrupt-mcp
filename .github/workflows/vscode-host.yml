@@ -1,0 +1,49 @@
+name: VS Code extension host
+on:
+  push:
+    branches: [v2/platform-lab]
+    paths:
+      - 'vscode/**'
+      - 'experiments/vscode-host/**'
+      - '.github/workflows/vscode-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vscode-host-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  editor:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm install --prefix experiments/vscode-host --ignore-scripts --no-audit --no-fund --no-save @vscode/test-electron@2.5.2 @vscode/vsce@3.9.2
+      - shell: bash
+        run: |
+          export PATH="$PWD/experiments/vscode-host/node_modules/.bin:$PATH"
+          bash vscode/package.sh
+      - name: Install both extensions and exercise Local in VS Code Stable
+        shell: bash
+        env:
+          LAB_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          cmd=(node experiments/vscode-host/run.js build/*.vsix)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a "${cmd[@]}"
+          else
+            "${cmd[@]}"
+          fi
