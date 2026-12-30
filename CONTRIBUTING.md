@@ -18,3 +18,14 @@ node --test vscode/test.js
 - 根目录旧版脚本和 systemd 目录仍由 V1 用户使用。
 
 提交改动时请说明涉及的平台、复现步骤和测试结果。不要上传真实账号信息、模型凭据或原始会话日志。
+
+## 发布 VS Code 扩展
+
+Marketplace 的 Fanby1 发布者使用 [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#_publish-with-github-actions-and-trusted-publishing)。GitHub 仓库所有者为 Fanby1，仓库为 interrupt-mcp，工作流文件名为 publish-vscode.yml，Environment 留空。只有发布任务声明 id-token: write，不使用 PAT。
+
+1. 在 vscode/package.json 更新版本，补充 vscode/CHANGELOG.md，运行构建及三平台验收。发布文件必须与测试的 VSIX 一致。
+2. 在 build 目录运行 `sha256sum interrupt-mcp-X.Y.Z.vsix > ../releases/vscode-X.Y.Z.sha256`，将版本和校验文件提交到 main。
+3. 在 GitHub 创建标签为 vscode-vX.Y.Z 的正式 Release。先上传 VSIX，确认附件完整后再公开 Release。普通后端标签、草稿和预发布不触发市场发布。
+4. [发布工作流](https://github.com/Fanby1/interrupt-mcp/actions/workflows/publish-vscode.yml) 检查标签属于 main 历史、版本与当前 main 匹配、包校验值和扩展身份正确，再使用 OIDC 发布。需要补发时从 main 手动运行，填写不带前缀的版本号。
+
+发布工作流会代表发布者操作 Marketplace，请保护工作流文件与 main 写入权限。若返回 401，请先核对信任策略和发布者，勿将令牌贴入日志或 Issue。
