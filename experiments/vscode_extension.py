@@ -3,23 +3,64 @@ from pathlib import Path
 import json
 import os
 import subprocess
+import signal
+import time
 import sys
 import tempfile
 
 from vscode_probe import environment
 
 
+def check_reload(root, args, env):
+    """Observe a real window reload without re-running the extension test runner."""
+    proc = subprocess.Popen([*args, "--wait", "--disable-gpu", "--disable-workspace-trust",
+                             str(root / "empty")], env=env, cwd=root, start_new_session=True)
+
+    def activations():
+        return sum(p.read_text(errors="replace").count("_doActivateExtension Fanby1.interrupt-mcp,")
+                   for p in (root / "data/logs").glob("*/window*/exthost/exthost.log"))
+
+    try:
+        for _ in range(300):
+            if activations() >= 2:
+                break
+            assert proc.poll() is None
+            time.sleep(1)
+        time.sleep(10)
+        assert activations() == 2, activations()
+        print("PASS: exactly one reload")
+    finally:
+        import psutil
+        for child in psutil.process_iter():
+            try:
+                argv = child.cmdline()
+                if child.name() == "code" and str(root / "data") in argv and "--user-data-dir" in argv:
+                    child.terminate()
+            except psutil.Error:
+                pass
+        try:
+            proc.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=5)
+        time.sleep(3)
+
+
 def test(root, package):
     extension = Path(os.environ["LAB_CODEX"]).parents[2]
     _, _, env = environment(root, extension)
     env.pop("INTERRUPT_V2_HOME")
-    auto = os.getenv("LAB_AUTO_INSTALL") == "1"
+    reload = os.getenv("LAB_AUTO_RELOAD") == "1"
+    auto = reload or os.getenv("LAB_AUTO_INSTALL") == "1"
     if auto:
         env["PATH"] = "/usr/bin:/bin"
         env["LAB_AUTO_INSTALL"] = "1"
+        if os.getenv("LAB_PIP_CACHE"):
+            import shutil
+            shutil.copytree(os.environ["LAB_PIP_CACHE"], root / ".cache/pip")
         Path(env["CODEX_HOME"]).mkdir(mode=0o700)
     settings = root / "data/User/settings.json"
-    settings.write_text(json.dumps({"interruptMcp.autoInstall": auto, "extensions.autoUpdate": False, "update.mode": "none",
+    settings.write_text(json.dumps({"interruptMcp.autoInstall": auto, "interruptMcp.autoReload": reload, "extensions.autoUpdate": False, "update.mode": "none",
                                     "telemetry.telemetryLevel": "off", "chatgpt.openOnStartup": False}))
     args = ["code", "--user-data-dir", str(root / "data"), "--extensions-dir", str(root / "extensions")]
     subprocess.run([*args, "--install-extension", str(package), "--force"],
@@ -51,11 +92,14 @@ exports.run = async () => {
     fs.writeFileSync(require('path').join(__dirname, 'pass'), 'ok')
 }
 """)
-    subprocess.run([*args, "--wait", "--disable-gpu", "--disable-workspace-trust",
-                    "--extensionDevelopmentPath=" + str(root / "driver"),
-                    "--extensionTestsPath=" + str(root / "driver/test.js"), str(root / "empty")],
-                   env=env, cwd=root, check=True, timeout=210)
-    assert (root / "driver/pass").read_text() == "ok"
+    if reload:
+        check_reload(root, args, env)
+    else:
+        subprocess.run([*args, "--wait", "--disable-gpu", "--disable-workspace-trust",
+                        "--extensionDevelopmentPath=" + str(root / "driver"),
+                        "--extensionTestsPath=" + str(root / "driver/test.js"), str(root / "empty")],
+                       env=env, cwd=root, check=True, timeout=210)
+        assert (root / "driver/pass").read_text() == "ok"
     if auto:
         import asyncio
         import tomllib

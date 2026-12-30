@@ -2,7 +2,7 @@
   "name": "interrupt-mcp",
   "displayName": "Interrupt MCP",
   "publisher": "Fanby1",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "在当前 VS Code 宿主配置 Codex 启动器，查看 Interrupt V2 服务与任务，切换原生及 Full 模式。",
   "engines": {"vscode": "^1.95.0"},
   "repository": {"type":"git","url":"https://github.com/Fanby1/interrupt-mcp.git","directory":"vscode"},
@@ -11,14 +11,22 @@
   "capabilities": {"untrustedWorkspaces":{"supported":false},"virtualWorkspaces":{"supported":false}},
   "activationEvents": ["onStartupFinished"],
   "main": "./extension.js",
-  "files": ["extension.js","routes.js","README.md","install_local.py","wheels/*.whl"],
+  "files": ["extension.js","routes.js","README.md","install.py","wheels/*.whl"],
   "contributes": {
     "configuration": {
       "title": "Interrupt MCP",
       "properties": {
         "interruptMcp.autoInstall": {
           "type": "boolean", "default": false, "scope": "machine", "restricted": true,
-          "description": "在当前宿主自动安装并注册 interrupt-local。首次运行联网下载依赖，需 Python 3.11+。关闭不会删除已有服务。"
+          "description": "在当前宿主自动安装选定模式的 MCP。首次运行联网下载依赖，需 Python 3.11+。关闭不会删除已有服务。"
+        },
+        "interruptMcp.installMode": {
+          "type": "string", "enum": ["local", "full"], "default": "local", "scope": "machine", "restricted": true,
+          "enumDescriptions": ["轻量版。注册本地 stdio 工具，无常驻服务。", "完整版。安装并启动 Session 与 Delivery 用户服务，单独确认编辑器全局入口。"]
+        },
+        "interruptMcp.autoReload": {
+          "type": "boolean", "default": false, "scope": "machine", "restricted": true,
+          "description": "安装或切换成功后自动重载当前 VS Code 窗口，可能中断会话。存在未保存内容或正在调试时改为提示。"
         },
         "interruptMcp.pythonPath": {
           "type": "string", "default": "", "scope": "machine", "restricted": true,
@@ -29,7 +37,7 @@
     "commands": [
       {"command":"interruptMcp.menu","category":"Interrupt MCP","title":"管理当前宿主"},
       {"command":"interruptMcp.inspect","category":"Interrupt MCP","title":"检查环境与启动路径"},
-      {"command":"interruptMcp.installLocal","category":"Interrupt MCP","title":"安装或检查 Local MCP"},
+      {"command":"interruptMcp.installLocal","category":"Interrupt MCP","title":"安装或检查选定的 MCP 模式"},
       {"command":"interruptMcp.prepare","category":"Interrupt MCP","title":"准备当前宿主的启动器"},
       {"command":"interruptMcp.connect","category":"Interrupt MCP","title":"使用统一命令名"},
       {"command":"interruptMcp.status","category":"Interrupt MCP","title":"查看服务和任务"},

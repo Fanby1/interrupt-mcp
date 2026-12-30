@@ -377,3 +377,19 @@ Linux 隔离用户目录、PATH 仅含 /usr/bin:/bin，系统 Python 3.14 无 pi
 再次运行安装脚本返回 ready。设置 LAB_CODEX 和 LAB_INTERRUPT 后执行 node --test vscode/test.js，
 验证同名禁用条目原样保留，未创建虚拟环境。关闭开关的常规 VSIX 安装实验通过。
 本轮未做远程自动安装和其他系统安装验收。
+
+### VS Code 0.3.0 安装模式和重新初始化
+
+默认 autoInstall=false、installMode=local、autoReload=false，均为 machine 作用域。
+在上述 Linux 实验中设置 LAB_AUTO_RELOAD=1（可用 LAB_PIP_CACHE 指向独立的 pip 缓存副本）。
+运行 experiments/vscode_extension.py，传入 build/interrupt-mcp-0.3.0.vsix。
+按真实窗口的扩展宿主日志检查两次激活，等待 10 秒确认未产生第三次激活，
+再按登记的 stdio 命令检查五个工具。未保存文档、安装已就绪和 Full 尚未接入时
+不自动重载的分支由 Node 测试覆盖。窗口重载不能保证保留所有运行中的会话。
+
+Linux Full 安装器单独使用临时 HOME、INTERRUPT_V2_HOME 和 CODEX_HOME，
+系统用户管理器使用实际 XDG_CONFIG_HOME，临时 PATH 含私有 ~/.local/bin。
+执行 python3 -I vscode/install.py CODEX full，首次 installed，重复 ready，
+interrupt-codex --version 成功，两个服务均 ready。用该环境的 interrupt disable full --drain
+排空并清理注册，再执行安装检查得到 stopped。未修改全局编辑器入口。此实验没有
+覆盖远端 Full 自动安装、Windows 和 macOS，或真实业务切换。

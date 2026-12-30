@@ -23,6 +23,7 @@ test('prepare, cancel, select, recover and protect foreign links', {skip:process
   fs.copyFileSync(process.execPath,binary)
   const commands = {}, state = new Map(), errors = []
   let settings = '/old/cli', consent = false
+  const prefs = {}
   const nop = () => {}
   const vscode = {
     env:{}, StatusBarAlignment:{}, ConfigurationTarget:{Global:1},
@@ -31,7 +32,7 @@ test('prepare, cancel, select, recover and protect foreign links', {skip:process
       showWarningMessage:async()=>consent?'继续':undefined, showInformationMessage:nop,
       showErrorMessage:message=>errors.push(message)
     },
-    workspace:{onDidChangeConfiguration:nop, getConfiguration:section=>section==='interruptMcp'?{get:()=>false}:({
+    workspace:{onDidChangeConfiguration:nop, getConfiguration:section=>section==='interruptMcp'?{get:k=>prefs[k]}:({
       inspect:()=>({globalValue:settings}),get:()=>settings,
       update:async(key,value,scope)=>{ assert.equal(scope,1);settings=value }
     })},
@@ -63,6 +64,35 @@ test('prepare, cancel, select, recover and protect foreign links', {skip:process
   await act('remove')
   assert.equal(fs.readlinkSync(link),process.execPath)
   assert.equal(errors.length,1)
+  const routes = require('./routes')
+  const calls = []
+  const modes = []
+  prefs.pythonPath = process.execPath
+  prefs.autoReload = true
+  vscode.ProgressLocation = {Window:10}
+  vscode.window.withProgress = (_, fn)=>fn()
+  vscode.window.showInformationMessage = (_,choice)=>choice==='取消重载' ? new Promise(()=>{}) : undefined
+  vscode.window.state = {focused:true}
+  vscode.workspace.textDocuments = []
+  vscode.workspace.notebookDocuments = []
+  vscode.tasks = {taskExecutions:[]}
+  vscode.debug = {}
+  vscode.commands.executeCommand = cmd=>calls.push(cmd)
+  let status = 'installed'
+  t.mock.method(routes,'install',async (_,__,mode)=>{modes.push(mode);return status})
+  t.mock.method(global,'setTimeout',fn=>queueMicrotask(fn))
+  await act('installLocal')
+  status = 'ready'
+  await act('installLocal')
+  status = 'installed'
+  vscode.workspace.textDocuments.push({isDirty:true})
+  await act('installLocal')
+  prefs.installMode = 'full'
+  vscode.workspace.textDocuments.length = 0
+  await act('installLocal')
+  assert.deepEqual(modes,['local','local','local','full'])
+  assert.deepEqual(calls,['workbench.action.reloadWindow'])
+  assert.equal(errors.length,1)
 })
 
 test('V2 CLI registration and read-only status in an isolated state directory', {
@@ -87,7 +117,7 @@ test('existing disabled Local entry is preserved', {skip: !process.env.LAB_CODEX
   const original = '[mcp_servers.interrupt-local]\nenabled = false\ncommand = "/original"\n'
   fs.writeFileSync(config, original)
   const output = require('node:child_process').execFileSync('python3',
-    ['-I',path.join(__dirname,'install_local.py'),process.env.LAB_CODEX],
+    ['-I',path.join(__dirname,'install.py'),process.env.LAB_CODEX],
     {cwd:dir,env:{...process.env,HOME:dir,CODEX_HOME:dir},encoding:'utf8'})
   assert.equal(output.trim(),'conflict')
   assert.equal(fs.readFileSync(config,'utf8'),original)

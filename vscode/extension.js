@@ -30,41 +30,72 @@ exports.activate = context => {
   }
   const done = text => { v.window.showInformationMessage(text) }
   const need = (value, message) => { if (!value) throw Error(message) }
-  const reload = async () => {
-    if (await v.window.showInformationMessage('已更新设置。请先保存工作，确认当前任务结束后再重载。', '重载窗口') === '重载窗口')
+  const preferences = () => v.workspace.getConfiguration('interruptMcp')
+  const runningCommands = new Set()
+  if (v.window.onDidStartTerminalShellExecution) context.subscriptions.push(
+    v.window.onDidStartTerminalShellExecution(e => runningCommands.add(e.execution)),
+    v.window.onDidEndTerminalShellExecution(e => runningCommands.delete(e.execution))
+  )
+  const reload = async message => {
+    const auto = preferences().get('autoReload') === true
+    const safe = () => v.window.state.focused && !v.debug.activeDebugSession &&
+      !v.workspace.textDocuments.some(doc => doc.isDirty) &&
+      !v.workspace.notebookDocuments.some(doc => doc.isDirty) &&
+      !v.tasks.taskExecutions.length && !runningCommands.size
+    if (auto && safe()) {
+      const cancel = '取消重载'
+      const choice = await Promise.race([
+        v.window.showInformationMessage(message + ' 5 秒后重载本窗口，可能中断会话。', cancel),
+        new Promise(resolve => setTimeout(() => resolve('reload'), 5000))
+      ])
+      if (choice !== 'reload') return
+      if (safe()) return v.commands.executeCommand('workbench.action.reloadWindow')
+    }
+    if (await v.window.showInformationMessage(message + ' 请在当前任务结束后重载。', '重载窗口') === '重载窗口')
       await v.commands.executeCommand('workbench.action.reloadWindow')
   }
-  const preferences = () => v.workspace.getConfiguration('interruptMcp')
   let installing
-  async function installLocal(auto) {
+  async function install(auto) {
     if (installing) return installing
     const {binary, host} = detect()
+    const mode = preferences().get('installMode') === 'full' ? 'full' : 'local'
+    const full = mode === 'full'
     const python = preferences().get('pythonPath') || r.locate(process.platform === 'win32' ? 'python' : 'python3')
     need(binary, '当前宿主未找到官方 Codex，请安装后重新检查。')
     need(python && require('node:path').isAbsolute(python), '请在当前宿主指定 interruptMcp.pythonPath。')
-    if (!auto && !await confirm('在当前宿主安装并注册 interrupt-local？',
-      host + '\n' + python + '\n' + binary + '\n首次安装从 PyPI 下载依赖并写入当前 Codex 配置。')) return
+    if (!auto && !await confirm('在当前宿主安装 ' + mode + '？',
+      host + '\n' + python + '\n' + binary + '\n首次联网下载依赖。' +
+      (full ? '注册并启动两个用户服务，在 PATH 可用时创建启动器链接。' : '写入当前 Codex 配置。'))) return
     if (installing) return installing
-    installing = v.window.withProgress({location:v.ProgressLocation.Window, title:'Interrupt MCP · 检查 Local 安装'}, async () => {
-      const status = await r.installLocal(python, binary)
-      if (status === 'installed') done('已注册 interrupt-local。请在当前任务结束后重载 Codex。')
-      else if (status === 'ready') { if (!auto) done('interrupt-local 已就绪。') }
-      else if (status === 'conflict') throw Error('已有其他或已禁用的 interrupt-local 配置，未覆盖。')
-      else throw Error('Local 安装或注册未完成，请检查 ~/.interrupt-mcp/vscode-local。')
+    installing = v.window.withProgress({location:v.ProgressLocation.Window, title:'Interrupt MCP · ' + mode}, async () => {
+      const status = await r.install(python, binary, mode)
+      refresh()
+      if (status === 'installed') {
+        if (full && (!detect().launcher || config().get(key) !== r.name)) {
+          done('Full 已安装。' + (!detect().launcher ? '请将 ' + detect().scripts + ' 加入宿主 PATH。' : '') +
+            '请确认各宿主就绪，再执行“使用统一命令名”。')
+        } else await reload(full ? 'Full 已安装。' : '已注册 interrupt-local。')
+      } else if (status === 'ready') {
+        if (!auto) done(mode + ' 已就绪。')
+      } else if (status === 'stopped') {
+        if (!auto) done('Full 已安装并停用，请使用“启用 Full 服务”。')
+      } else if (status === 'conflict') throw Error('已有其他配置或同名程序，未覆盖。请检查当前宿主。')
+      else if (status === 'unavailable') throw Error('Full 已注册但服务未就绪，请检查服务。')
+      else throw Error('安装或注册未完成，请检查 ~/.interrupt-mcp。')
       return status
     })
     try { return await installing } finally { installing = undefined }
   }
   function automatic() {
     if (preferences().get('autoInstall') === true)
-      installLocal(true).catch(e => v.window.showErrorMessage('Interrupt MCP · ' + e.message))
+      install(true).catch(e => v.window.showErrorMessage('Interrupt MCP · ' + e.message))
   }
   context.subscriptions.push(v.workspace.onDidChangeConfiguration(event => {
-    if (event.affectsConfiguration('interruptMcp')) automatic()
+    if (['autoInstall','installMode','pythonPath'].some(k => event.affectsConfiguration('interruptMcp.' + k))) automatic()
   }))
   automatic()
   async function action(id) {
-    if (id === 'installLocal') return installLocal(false)
+    if (id === 'installLocal') return install(false)
     const d = detect()
     const host = d.host + ' · ' + (v.env.remoteName || '本地')
     const current = config().inspect(key)?.globalValue
@@ -90,7 +121,7 @@ exports.activate = context => {
         need(config().inspect(key)?.globalValue === r.name, '设置已变化。')
         await config().update(key, backup.value, v.ConfigurationTarget.Global)
         await state.update('backup', undefined)
-        await reload()
+        await reload('已更新 Codex 设置。')
       }
       return
     }
@@ -103,7 +134,7 @@ exports.activate = context => {
         need(config().inspect(key)?.globalValue === current, '设置已变化。')
         await state.update('backup', {value:current, saved:true})
         await config().update(key, r.name, v.ConfigurationTarget.Global)
-        await reload()
+        await reload('已更新 Codex 设置。')
       }
       return
     }
@@ -141,7 +172,7 @@ exports.activate = context => {
       host + '\n' + d.cli + '\n请先关闭相关 Codex 客户端。不会迁移旧任务或修改全局设置。')) return
     if (enable) await r.run(d.cli, ['vscode-native','--codex',d.binary])
     await r.run(d.cli, enable ? ['enable','full','--vscode','--codex',d.binary] : ['disable','full','--drain'])
-    done(enable ? 'Full 已启动。' : 'Full 已停用，下次启动使用登记的原生程序。')
+    await reload(enable ? 'Full 已启动。' : 'Full 已停用，下次启动使用登记的原生程序。')
   }
   let busy = false
   const commands = context.extension.packageJSON.contributes.commands
@@ -153,7 +184,7 @@ exports.activate = context => {
         if (pick) return v.commands.executeCommand(pick.id)
         return
       }
-      if (busy) return done('已有操作正在执行。')
+      if (busy || (installing && !command.endsWith('.inspect'))) return done('已有操作正在执行。')
       busy = true
       try { return await action(command.split('.')[1]) }
       catch (err) { v.window.showErrorMessage('Interrupt MCP · ' + err.message) }

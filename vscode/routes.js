@@ -41,8 +41,14 @@ function detect(root, owned) {
   const launcher = locate(name)
   const sibling = launcher && path.join(path.dirname(launcher), 'interrupt' + suffix)
   const managed = !!owned && target() === owned
-  const cli = sibling && executable(sibling) && !(managed && launcher === link) ? sibling : undefined
-  return {binary, launcher, cli, managed, owned, link, host: os.hostname()}
+  const scripts = path.join(os.homedir(), '.interrupt-mcp', 'vscode-full', 'venv', win ? 'Scripts' : 'bin')
+  const installed = path.join(scripts, 'interrupt' + suffix)
+  const localAdapter = path.join(scripts, name + suffix)
+  const managedFull = executable(installed) && executable(localAdapter) &&
+    fs.existsSync(path.join(scripts, '..', '..', 'installed.json'))
+  const linked = managedFull && launcher && fs.realpathSync(launcher) === fs.realpathSync(localAdapter)
+  const cli = (linked || (managedFull && !launcher)) ? installed : sibling && executable(sibling) && !(managed && launcher === link) ? sibling : undefined
+  return {binary, launcher, cli, managed, managedFull, scripts, owned, link, host: os.hostname()}
 }
 
 function installLink(info) {
@@ -81,9 +87,9 @@ async function run(cli, args) {
 
 module.exports = {name, detect, installLink, removeLink, run, locate, bundled}
 
-module.exports.installLocal = async function (python, binary) {
+module.exports.install = async function (python, binary, mode) {
   try {
-    const result = await exec(python, ['-I', path.join(__dirname, 'install_local.py'), binary],
+    const result = await exec(python, ['-I', path.join(__dirname, 'install.py'), binary, mode],
       {cwd:os.homedir(), windowsHide:true})
     return result.stdout.trim()
   } catch (e) {
@@ -91,6 +97,6 @@ module.exports.installLocal = async function (python, binary) {
     if (detail.includes('BlockingIOError')) throw Error('另一窗口正在安装，请稍后检查。')
     if (detail.includes('tomllib') || detail.includes('venv.EnvBuilder'))
       throw Error('请检查 Python 3.11+、venv 和 Codex 配置。')
-    throw Error('Local 安装失败。请检查 Python 3.11+、PyPI 连接和 Codex 配置权限。')
+    throw Error('安装失败。请检查 Python、PyPI 连接、Codex 配置和用户服务权限。')
   }
 }
