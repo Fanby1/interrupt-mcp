@@ -393,3 +393,25 @@ Linux Full 安装器单独使用临时 HOME、INTERRUPT_V2_HOME 和 CODEX_HOME�
 interrupt-codex --version 成功，两个服务均 ready。用该环境的 interrupt disable full --drain
 排空并清理注册，再执行安装检查得到 stopped。未修改全局编辑器入口。此实验没有
 覆盖远端 Full 自动安装、Windows 和 macOS，或真实业务切换。
+
+### 0.3.1 三平台 VS Code 扩展宿主
+
+[真实 VS Code 矩阵](https://github.com/Fanby1/interrupt-mcp/actions/runs/52712148415)
+在 Ubuntu x64、macOS arm64 和 Windows x64 分别打包 VSIX，安装官方 openai.chatgpt
+和本扩展。三端实测均为 VS Code 1.151.1、Codex 26.1218.102019。在隔离的用户数据、
+扩展目录和 CODEX_HOME 下，真实扩展宿主发现 Codex 二进制，自动登记 interrupt-local，
+并成功激活官方扩展。此处检查注册条目和扩展激活，不推断模型已自主调用工具。
+
+首次实验发现插件内置 CLI 在 macOS 和 Windows 上的目录前缀为 macos 和 windows。
+0.3.1 按官方布局发现文件，并保留 darwin 和 win32 路径查找。
+macOS 测试工具也已改为在旧版 Electron 路径不存在时读取 CFBundleExecutable。
+测试入口为 .github/workflows/vscode-host.yml。后续运行使用当时的稳定版 VS Code
+和 Marketplace 提供的官方扩展，可在日志查阅实际版本。
+
+本矩阵不覆盖真实账号、Full 在桌面端重新接回与审批、跨主机 SSH、WSL 或容器。
+自动重载次数仍由 Linux 的独立 Xvfb 实验检查。
+
+[同一提交的三平台安装器与后端回归](https://github.com/Fanby1/interrupt-mcp/actions/runs/52712148367)
+另行解包各平台 VSIX，以真实 Codex CLI 检查重复安装、保留无关配置、原生服务启动、
+排空和停用后不自动重启。通过 stdio 初始化列出 Local 5 个、Full 8 个工具。
+Windows 跳过仅适用于 Unix 原生符号链接的 Node 测试。入口为 experiments/vsix_platform.py。
