@@ -2,6 +2,7 @@ name: V2 platform lab
 on:
   push:
     branches: [v2/platform-lab]
+    paths-ignore: ['experiments/vscode-host/**', '.github/workflows/vscode-host.yml', 'docs/**']
   workflow_dispatch:
 permissions:
   contents: read
