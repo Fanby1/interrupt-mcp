@@ -34,7 +34,37 @@ exports.activate = context => {
     if (await v.window.showInformationMessage('已更新设置。请先保存工作，确认当前任务结束后再重载。', '重载窗口') === '重载窗口')
       await v.commands.executeCommand('workbench.action.reloadWindow')
   }
+  const preferences = () => v.workspace.getConfiguration('interruptMcp')
+  let installing
+  async function installLocal(auto) {
+    if (installing) return installing
+    const {binary, host} = detect()
+    const python = preferences().get('pythonPath') || r.locate(process.platform === 'win32' ? 'python' : 'python3')
+    need(binary, '当前宿主未找到官方 Codex，请安装后重新检查。')
+    need(python && require('node:path').isAbsolute(python), '请在当前宿主指定 interruptMcp.pythonPath。')
+    if (!auto && !await confirm('在当前宿主安装并注册 interrupt-local？',
+      host + '\n' + python + '\n' + binary + '\n首次安装从 PyPI 下载依赖并写入当前 Codex 配置。')) return
+    if (installing) return installing
+    installing = v.window.withProgress({location:v.ProgressLocation.Window, title:'Interrupt MCP · 检查 Local 安装'}, async () => {
+      const status = await r.installLocal(python, binary)
+      if (status === 'installed') done('已注册 interrupt-local。请在当前任务结束后重载 Codex。')
+      else if (status === 'ready') { if (!auto) done('interrupt-local 已就绪。') }
+      else if (status === 'conflict') throw Error('已有其他或已禁用的 interrupt-local 配置，未覆盖。')
+      else throw Error('Local 安装或注册未完成，请检查 ~/.interrupt-mcp/vscode-local。')
+      return status
+    })
+    try { return await installing } finally { installing = undefined }
+  }
+  function automatic() {
+    if (preferences().get('autoInstall') === true)
+      installLocal(true).catch(e => v.window.showErrorMessage('Interrupt MCP · ' + e.message))
+  }
+  context.subscriptions.push(v.workspace.onDidChangeConfiguration(event => {
+    if (event.affectsConfiguration('interruptMcp')) automatic()
+  }))
+  automatic()
   async function action(id) {
+    if (id === 'installLocal') return installLocal(false)
     const d = detect()
     const host = d.host + ' · ' + (v.env.remoteName || '本地')
     const current = config().inspect(key)?.globalValue

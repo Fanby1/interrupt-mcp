@@ -80,3 +80,17 @@ async function run(cli, args) {
 }
 
 module.exports = {name, detect, installLink, removeLink, run, locate, bundled}
+
+module.exports.installLocal = async function (python, binary) {
+  try {
+    const result = await exec(python, ['-I', path.join(__dirname, 'install_local.py'), binary],
+      {cwd:os.homedir(), windowsHide:true})
+    return result.stdout.trim()
+  } catch (e) {
+    const detail = e.stderr || ''
+    if (detail.includes('BlockingIOError')) throw Error('另一窗口正在安装，请稍后检查。')
+    if (detail.includes('tomllib') || detail.includes('venv.EnvBuilder'))
+      throw Error('请检查 Python 3.11+、venv 和 Codex 配置。')
+    throw Error('Local 安装失败。请检查 Python 3.11+、PyPI 连接和 Codex 配置权限。')
+  }
+}

@@ -31,7 +31,7 @@ test('prepare, cancel, select, recover and protect foreign links', {skip:process
       showWarningMessage:async()=>consent?'继续':undefined, showInformationMessage:nop,
       showErrorMessage:message=>errors.push(message)
     },
-    workspace:{onDidChangeConfiguration:nop, getConfiguration:()=>({
+    workspace:{onDidChangeConfiguration:nop, getConfiguration:section=>section==='interruptMcp'?{get:()=>false}:({
       inspect:()=>({globalValue:settings}),get:()=>settings,
       update:async(key,value,scope)=>{ assert.equal(scope,1);settings=value }
     })},
@@ -78,4 +78,18 @@ test('V2 CLI registration and read-only status in an isolated state directory', 
   const status = await run(process.env.LAB_INTERRUPT,[...prefix,'status','--json'])
   assert.equal(status.session.state,'unavailable')
   assert.equal(status.delivery.state,'unavailable')
+})
+
+test('existing disabled Local entry is preserved', {skip: !process.env.LAB_CODEX},async t=>{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'mcp-config-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const config = path.join(dir,'config.toml')
+  const original = '[mcp_servers.interrupt-local]\nenabled = false\ncommand = "/original"\n'
+  fs.writeFileSync(config, original)
+  const output = require('node:child_process').execFileSync('python3',
+    ['-I',path.join(__dirname,'install_local.py'),process.env.LAB_CODEX],
+    {cwd:dir,env:{...process.env,HOME:dir,CODEX_HOME:dir},encoding:'utf8'})
+  assert.equal(output.trim(),'conflict')
+  assert.equal(fs.readFileSync(config,'utf8'),original)
+  assert(!fs.existsSync(path.join(dir,'.interrupt-mcp/vscode-local/venv')))
 })

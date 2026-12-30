@@ -1,8 +1,24 @@
 # Interrupt MCP
 
-独立社区扩展，管理当前 VS Code 扩展宿主的 Codex 入口和 Interrupt V2 服务。未获 OpenAI 或 Microsoft 背书。预览版，不自动修改设置、不下载程序、不注册旧服务。
+独立社区扩展，管理当前 VS Code 扩展宿主的 Codex 入口和 Interrupt V2 服务。未获 OpenAI 或 Microsoft 背书。预览版，默认不下载依赖、不修改 Codex 配置。
 
-## 首次使用
+## 自动安装 Local MCP
+
+在目标宿主安装本扩展和官方 Codex，准备 Python 3.11+（含 venv）。在 VS Code 用户设置中开启以下选项。Remote SSH 请在对应主机的远程设置中单独开启，不能由项目设置启用。
+
+```json
+{
+  "interruptMcp.autoInstall": true
+}
+```
+
+扩展在受信任工作区激活或配置变更时检查安装。也可运行“Interrupt MCP: 安装或检查 Local MCP”进行一次性安装。若找不到解释器，用 interruptMcp.pythonPath 指定可信 Python 的绝对路径。
+
+VSIX 内含本项目 wheel 和 pip。首次安装从 PyPI 获取二进制依赖，环境位于 ~/.interrupt-mcp/vscode-local/venv。扩展使用官方内置 Codex 的 mcp add 将 interrupt-local 注册到当前用户的 Codex 配置（遵循 CODEX_HOME），同一配置的其他客户端也能看到它。遇到同名或禁用的条目时保留原配置。已安装的环境不会自动升级。请在任务结束后重新加载 Codex。
+
+仅用 Local 时无需更改 chatgpt.cliExecutable。此项不安装 PATH 启动器，不启用 Full，也不修复已选用统一命令名但缺少启动器的远端。关闭开关不会删除已注册的 MCP。需移除时先关闭开关，核对 codex mcp get interrupt-local 指向本插件的环境，再运行 codex mcp remove interrupt-local。保留本地任务数据。
+
+## 可选的统一命令名和 Full 服务
 
 1. 在本地和需要使用的远程宿主安装官方 Codex 扩展及本扩展。在命令面板选择 **Interrupt MCP: 检查环境与启动路径**。
 2. 逐台选择 **准备当前宿主的启动器**。已安装 V2 时，两个命令 interrupt 和 interrupt-codex 需位于同一可信 PATH 目录。未安装 V2 时，Linux 或 macOS 可在已有 PATH 目录 ~/.local/bin 创建指向官方内置 Codex 的链接。Windows 需预装 V2。升级官方扩展后应重新准备。

@@ -366,3 +366,14 @@ VS Code 1.148.0、Remote SSH 0.128.0、远端 openai.chatgpt 26.1218.102019
 
 同一 Linux 用户下的真实 SSH 连接，未覆盖不同机器、自动部署、远端确认对话框、
 真实模型投递和审批。退出后已关闭临时服务并删除密钥。
+
+### VS Code 0.2.0 Local 自动安装
+
+在有 Python、pip 和 vsce 的构建环境执行 `sh vscode/package.sh`。使用前述扩展实验环境，
+设置 LAB_AUTO_INSTALL=1，运行 `xvfb-run -a python experiments/vscode_extension.py build/interrupt-mcp-0.2.0.vsix`。
+Linux 隔离用户目录、PATH 仅含 /usr/bin:/bin，系统 Python 3.14 无 pip 和 ensurepip。
+真实 VSIX 启动后自动创建单独的虚拟环境并登记 interrupt-local。按配置原样启动 stdio，
+初始化成功，返回 channel_open、event_wait、run_start、run_get、run_stop。
+再次运行安装脚本返回 ready。设置 LAB_CODEX 和 LAB_INTERRUPT 后执行 node --test vscode/test.js，
+验证同名禁用条目原样保留，未创建虚拟环境。关闭开关的常规 VSIX 安装实验通过。
+本轮未做远程自动安装和其他系统安装验收。
