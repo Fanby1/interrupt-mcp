@@ -347,3 +347,22 @@ Node 24.22.1 和 vsce 3.9.2。已确认 Marketplace Publisher ID 为 `Fanby1`，
 Linux VS Code 1.148.0 已安装本地 VSIX，激活后枚举全部命令，核对官方程序、
 启动器和管理程序的发现结果，并核对检查操作保持原设置。该实验没有对真实服务执行
 启停，没有验证真实 SSH 或其他平台。插件不参与正式旧路由切换。
+
+### Linux Remote SSH 回环验证
+
+VS Code 1.148.0、Remote SSH 0.128.0、远端 openai.chatgpt 26.1218.102019
+和 Fanby1.interrupt-mcp 0.1.0。使用仅监听 127.0.0.1 的临时 OpenSSH、
+独立密钥、固定 known_hosts、单独的本地用户数据和远端 HOME。
+远端预置匹配版本的 VS Code Server 和扩展，设置 remote.SSH.useExecServer=false，
+指定 Linux。只在本地用户设置写入 chatgpt.cliExecutable 为 interrupt-codex。
+远端测试扩展确认 remoteName 为 ssh-remote、设置继承成功，并调用 interruptMcp.inspect。
+
+- 无 V2，预置远端 ~/.local/bin/interrupt-codex 原生符号链接。官方日志收到
+  Initialize，进程实际可执行文件为远端插件内置 Codex。
+- 移除链接后重新连接。管理扩展仍能检查环境，官方扩展报告 Failed to spawn，
+  没有自动选择内置程序。仅检查扩展激活结果会漏报此故障。
+- 在相同远端 PATH 提供 V2 两个命令，使用 vscode_probe.seeded_session
+  和回环模型。网关观察到 initialize、config/read、thread/list 及预置线程 ID。
+
+同一 Linux 用户下的真实 SSH 连接，未覆盖不同机器、自动部署、远端确认对话框、
+真实模型投递和审批。退出后已关闭临时服务并删除密钥。

@@ -13,4 +13,4 @@
 
 在最初修改设置的宿主执行 **恢复原来的 Codex 设置**。若备份丢失，请手动还原用户设置中的 chatgpt.cliExecutable。停用 Full 后，分别在各宿主运行 **移除本插件创建的原生链接**，最后卸载扩展。卸载本身不会还原设置、删除链接或停用服务。
 
-本版只验证过 Linux 隔离环境。真实 Remote SSH、Windows 和 macOS 尚待验收。使用 CLI 管理服务时沿用其默认状态目录或宿主的 INTERRUPT_V2_HOME。不会迁移旧会话或任务。
+已在 Linux 回环 Remote SSH 中验证原生链接与 Full 连接。未准备启动器时官方扩展不会自动回退。跨机器、Windows 和 macOS 尚待验收。使用 CLI 管理服务时沿用其默认状态目录或宿主的 INTERRUPT_V2_HOME。不会迁移旧会话或任务。
