@@ -116,7 +116,7 @@ test('existing disabled Local entry is preserved', {skip: !process.env.LAB_CODEX
   const config = path.join(dir,'config.toml')
   const original = '[mcp_servers.interrupt-local]\nenabled = false\ncommand = "/original"\n'
   fs.writeFileSync(config, original)
-  const output = require('node:child_process').execFileSync('python3',
+  const output = require('node:child_process').execFileSync(process.env.LAB_PYTHON || 'python3',
     ['-I',path.join(__dirname,'install.py'),process.env.LAB_CODEX],
     {cwd:dir,env:{...process.env,HOME:dir,CODEX_HOME:dir},encoding:'utf8'})
   assert.equal(output.trim(),'conflict')
