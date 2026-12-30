@@ -1,0 +1,81 @@
+// Run with node --test test.js. No user directories or real VS Code settings.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const Module = require('node:module')
+
+test('prepare, cancel, select, recover and protect foreign links', {skip:process.platform === 'win32'}, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'vscode-route-'))
+  const original = {HOME:process.env.HOME, PATH:process.env.PATH}
+  const originalLoad = Module._load
+  t.after(() => {
+    Module._load = originalLoad
+    Object.assign(process.env, original)
+    fs.rmSync(root,{force:true,recursive:true})
+  })
+  process.env.HOME = root
+  process.env.PATH = path.join(root,'.local','bin')
+  const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
+  const binary = path.join(root,'bin',process.platform + '-' + arch,'codex')
+  fs.mkdirSync(path.dirname(binary),{recursive:true})
+  fs.copyFileSync(process.execPath,binary)
+  const commands = {}, state = new Map(), errors = []
+  let settings = '/old/cli', consent = false
+  const nop = () => {}
+  const vscode = {
+    env:{}, StatusBarAlignment:{}, ConfigurationTarget:{Global:1},
+    window:{
+      createStatusBarItem:()=>({show:nop}), createOutputChannel:()=>({}),
+      showWarningMessage:async()=>consent?'继续':undefined, showInformationMessage:nop,
+      showErrorMessage:message=>errors.push(message)
+    },
+    workspace:{onDidChangeConfiguration:nop, getConfiguration:()=>({
+      inspect:()=>({globalValue:settings}),get:()=>settings,
+      update:async(key,value,scope)=>{ assert.equal(scope,1);settings=value }
+    })},
+    extensions:{getExtension:()=>({extensionPath:root}), onDidChange:nop},
+    commands:{registerCommand:(key,fn)=>{commands[key]=fn}}
+  }
+  Module._load = function(id,...args) {
+    return id === 'vscode' ? vscode : originalLoad.call(this,id,...args)
+  }
+  require('./extension').activate({subscriptions:[], extension:{packageJSON:require('./package.json')},
+    globalState:{get:key=>state.get(key),update:async(key,value)=>state.set(key,value)}})
+  const act = id=>commands['interruptMcp.' + id]()
+  const link = path.join(process.env.PATH,'interrupt-codex')
+  await act('prepare')
+  assert(!fs.existsSync(link))
+  consent = true
+  await act('prepare')
+  assert.equal(fs.readlinkSync(link),binary)
+  await act('connect')
+  assert.equal(settings,'interrupt-codex')
+  await act('restore')
+  assert.equal(settings,'/old/cli')
+  assert.deepEqual(errors,[])
+  await act('remove')
+  assert(!fs.existsSync(link))
+  await act('prepare')
+  fs.unlinkSync(link)
+  fs.symlinkSync(process.execPath,link)
+  await act('remove')
+  assert.equal(fs.readlinkSync(link),process.execPath)
+  assert.equal(errors.length,1)
+})
+
+test('V2 CLI registration and read-only status in an isolated state directory', {
+  skip: !process.env.LAB_INTERRUPT
+},async t=>{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'route-v2-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  t.mock.method(require('node:os'),'homedir',()=>dir)
+  const {run} = require('./routes')
+  const prefix = ['--home',dir]
+  const native = await run(process.env.LAB_INTERRUPT,[...prefix,'vscode-native','--codex',process.execPath])
+  assert.equal(native.codex,fs.realpathSync(process.execPath))
+  const status = await run(process.env.LAB_INTERRUPT,[...prefix,'status','--json'])
+  assert.equal(status.session.state,'unavailable')
+  assert.equal(status.delivery.state,'unavailable')
+})

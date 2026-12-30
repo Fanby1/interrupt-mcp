@@ -1,6 +1,7 @@
 # interrupt-mcp
 
 ## v2 跨平台实验分支
+- [VS Code 扩展](vscode/README.md) 提供当前宿主的统一启动入口、服务与任务检查、排空及设置恢复。
 
 - [Local](docs/v2-local.md) 适合当前会话等待任务，零常驻服务。
 - [Full](docs/v2-full.md) 使用 Session 和 Delivery 两个用户服务，支持受管任务、一次性订阅和显式第三方 Responses 提供商。当前仅支持通知。

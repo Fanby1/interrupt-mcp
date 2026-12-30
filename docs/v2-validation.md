@@ -334,3 +334,17 @@ chatgpt.cliExecutable 都是 application，远程设置不能单独覆盖。
 需确认扩展运行位置及宿主 PATH，避免从工作区或不可信目录解析命令。
 
 使用 LAB_FULL_PATH_ROUTE=1 执行 vscode_probe.py，26.1120.50957 经 PATH 找到 interrupt-codex，Full 模式通过初始化、配置读取和预置线程可见性检查。
+
+### VS Code 管理扩展 0.1.0
+
+在仓库根目录运行 `LAB_INTERRUPT=/absolute/path/to/interrupt node --test vscode/test.js`。
+覆盖取消、原生链接、设置备份恢复、拒绝移除已替换的链接，以及真实 V2 登记和离线状态查询。
+打包时在 vscode 目录运行 `vsce package --no-dependencies --skip-license`，本次使用
+Node 24.22.1 和 vsce 3.9.2。预览包暂用 fanby1，正式发布前必须核对 Marketplace
+Publisher ID、授权和许可。修改 ID 后同步调整验收脚本。
+
+在带有 V2 两个命令的测试 PATH 中设置 LAB_CODEX 为官方插件内置程序的绝对路径，
+运行 `xvfb-run -a python experiments/vscode_extension.py /absolute/path/to/package.vsix`。
+Linux VS Code 1.148.0 已安装本地 VSIX，激活后枚举全部命令，核对官方程序、
+启动器和管理程序的发现结果，并核对检查操作保持原设置。该实验没有对真实服务执行
+启停，没有验证真实 SSH 或其他平台。插件不参与正式旧路由切换。
