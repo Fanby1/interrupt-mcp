@@ -1,7 +1,7 @@
 name: VS Code extension host
 on:
   push:
-    branches: [v2/platform-lab]
+    branches: [main, v2/platform-lab]
     paths:
       - 'vscode/**'
       - 'experiments/vscode-host/**'

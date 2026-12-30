@@ -1,0 +1,44 @@
+name: Publish verified VSIX
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'VS Code extension version, for example 0.3.1'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: marketplace-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Fanby1/interrupt-mcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check version and download approved package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$VERSION" = "$(node -p "require('./vscode/package.json').version")"
+          file="interrupt-mcp-$VERSION.vsix"
+          gh release download "vscode-v$VERSION" --pattern "$file"
+          sha256sum --check "releases/vscode-$VERSION.sha256"
+          unzip -p "$file" extension/package.json | jq -e --arg v "$VERSION" '.publisher == "Fanby1" and .name == "interrupt-mcp" and .version == $v'
+      - run: npm install --global --ignore-scripts --no-audit --no-fund @vscode/vsce@3.9.2
+      - name: Publish to Visual Studio Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          test -n "$VSCE_PAT" || { echo 'VSCE_PAT is missing'; exit 1; }
+          vsce publish --packagePath "interrupt-mcp-$VERSION.vsix"

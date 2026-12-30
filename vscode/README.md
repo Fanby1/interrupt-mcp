@@ -1,6 +1,14 @@
 # Interrupt MCP
 
-独立社区扩展，管理当前 VS Code 扩展宿主的 Codex 入口和 Interrupt V2 服务。未获 OpenAI 或 Microsoft 背书。预览版，默认不下载依赖、不修改 Codex 配置。
+让 Codex 启动任务、等待事件、读取结果。点击状态栏 **Interrupt**，即可检查当前宿主、安装 MCP、查看后台任务和管理 Full 服务。
+
+**快速开始**  安装官方 Codex 扩展和 Python 3.11+ 后，在命令面板运行 **Interrupt MCP: 安装或检查选定的 MCP 模式**。默认使用 Local，无需改动官方启动器。首次安装需联网获取依赖，完成后请重载窗口。在 Codex 中试试下面的请求。
+
+> 使用 interrupt-local 的 run_start 启动 demo，params 为 {"receipt":"hello"}，request_id 为 demo-1。使用 event_wait 等待 demo.ready，再告诉我收到的 receipt。
+
+[项目主页](https://github.com/Fanby1/interrupt-mcp) · [配置与恢复](https://github.com/Fanby1/interrupt-mcp/blob/main/docs/v2-full.md) · [报告问题](https://github.com/Fanby1/interrupt-mcp/issues)
+
+本扩展由社区独立开发，未获 OpenAI 或 Microsoft 背书。默认不自动安装，不修改 Codex 配置。
 
 ## 按宿主选择安装模式
 
@@ -43,4 +51,4 @@ Unix 宿主若 PATH 包含可信的 ~/.local/bin 且命令空闲，安装器在�
 
 在最初修改设置的宿主执行 **恢复原来的 Codex 设置**。若备份丢失，请手动还原用户设置中的 chatgpt.cliExecutable。停用 Full 后，分别在各宿主运行 **移除本插件创建的原生链接**，最后卸载扩展。卸载本身不会还原设置、删除链接或停用服务。
 
-已在 Linux 回环 Remote SSH 中验证原生链接与 Full 连接。未准备启动器时官方扩展不会自动回退。跨机器、Windows 和 macOS 尚待验收。使用 CLI 管理服务时沿用其默认状态目录或宿主的 INTERRUPT_V2_HOME。不会迁移旧会话或任务。
+已在 Linux 回环 Remote SSH 中验证原生链接与 Full 连接。未准备启动器时官方扩展不会自动回退。三平台已通过 VS Code 激活与 Local 自动注册测试。跨机器 SSH 及 Windows、macOS 的 Full 图形审批尚待验收。使用 CLI 管理服务时沿用其默认状态目录或宿主的 INTERRUPT_V2_HOME。不会迁移旧会话或任务。

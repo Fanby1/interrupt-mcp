@@ -12,4 +12,5 @@ app, = Path("wheels").glob("interrupt_mcp-*.whl")
 if hashlib.sha256(pip.read_bytes()).hexdigest() != "fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70":
     raise SystemExit("pip wheel digest mismatch")
 PY
-vsce package --no-dependencies --skip-license --out ../build/
+cmp ../LICENSE LICENSE
+vsce package --no-dependencies --out ../build/
